@@ -76,7 +76,7 @@ class CMakeBuild(build_ext):
             os.makedirs(build_temp)
 
         subprocess.check_call(["cmake", "-S", ext.sourcedir] + cmake_args, cwd=build_temp)
-        subprocess.check_call(["cmake", "--build", ".", "--target", "hf3fs_py_usrbio"] + build_args, cwd=build_temp)
+        subprocess.check_call(["cmake", "--build", ".", "--target", ext.name] + build_args, cwd=build_temp)
 
 # The information here can also be placed in setup.cfg - better separation of
 # logic and declaration, and simpler if you include description/version in a file.
@@ -86,7 +86,7 @@ setup(
     description="Python binding for hf3fs client library",
     long_description="",
     packages=['hf3fs_fuse'],
-    ext_modules=[CMakeExtension("hf3fs_py_usrbio")],
+    ext_modules=[CMakeExtension("hf3fs_py_usrbio"), CMakeExtension("hf3fs_native")],
     cmdclass={"build_ext": CMakeBuild},
     zip_safe=False,
     extras_require={"test": ["pytest>=6.0"]},
