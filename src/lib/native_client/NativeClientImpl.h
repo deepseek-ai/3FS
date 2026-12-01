@@ -33,6 +33,7 @@ class IMetaOps {
                                         int flags,
                                         std::optional<meta::Layout>) = 0;
   virtual CoTryTask<meta::Inode> truncate(const meta::UserInfo &, meta::InodeId, uint64_t length) = 0;
+  virtual CoTryTask<meta::Inode> extendStripe(const meta::UserInfo &, meta::InodeId, uint32_t stripe) = 0;
   virtual CoTryTask<meta::Inode> sync(const meta::UserInfo &,
                                       meta::Inode inode,
                                       bool read,
@@ -89,6 +90,7 @@ class MetaOpsAdapter : public IMetaOps {
                                 int,
                                 std::optional<meta::Layout>) override;
   CoTryTask<meta::Inode> truncate(const meta::UserInfo &, meta::InodeId, uint64_t) override;
+  CoTryTask<meta::Inode> extendStripe(const meta::UserInfo &, meta::InodeId, uint32_t) override;
   CoTryTask<meta::Inode> sync(const meta::UserInfo &,
                               meta::Inode,
                               bool,
@@ -154,6 +156,18 @@ class NativeClientImpl : public NativeClient {
  private:
   std::shared_ptr<IMetaOps> meta_;
   std::shared_ptr<IStorageOps> storage_;
+
+  // ---- truncate fencing (FUSE path parity: IoRing.cc / FuseOps.cc) ----
+  // beginWrite: extend the dynamic stripe when the write range needs more
+  // stripes than currently allocated (MetaClient::extendStripe — the same
+  // RPC the daemon's RcInode::beginWrite issues), then return the current
+  // truncate version as the fencing snapshot. finishWrite: merge the write
+  // extent into the length hint stamped with that snapshot; a negative ret
+  // clears the hint. sync() forwards the hint and the meta server only
+  // applies it when no truncate happened in between, so a write straddling
+  // a concurrent truncate cannot resurrect the pre-truncate length.
+  CoTryTask<uint64_t> beginWrite(const meta::UserInfo &ui, FileHandle &fh, uint64_t off, uint64_t len);
+  void finishWrite(FileHandle &fh, uint64_t truncateVer, uint64_t off, ssize_t ret);
 };
 
 }  // namespace hf3fs::native

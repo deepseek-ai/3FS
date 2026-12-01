@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cstring>
 
+#include <folly/Math.h>
+#include <folly/ScopeGuard.h>
+
 #include "lib/native_client/ChunkIo.h"
 
 namespace hf3fs::native {
@@ -59,7 +62,14 @@ CoTryTask<NativeClient::FileHandle> NativeClientImpl::open(const meta::UserInfo 
     inode = *truncRes;
   }
 
-  co_return FileHandle{inode, size};
+  FileHandle fh{inode, size};
+  if (inode.isFile()) {
+    // truncate-fencing state, mirroring the daemon's RcInode construction:
+    // snapshot the (post-truncate) version and the dynamic stripe count.
+    fh.truncateVer = inode.asFile().truncateVer;
+    fh.dynStripe = inode.asFile().dynStripe;
+  }
+  co_return fh;
 }
 
 CoTryTask<ssize_t> NativeClientImpl::read(const meta::UserInfo &ui,
@@ -87,16 +97,90 @@ CoTryTask<ssize_t> NativeClientImpl::write(const meta::UserInfo &ui,
   if (off + len > fh.size) {
     co_return makeError(StatusCode::kInvalidArg, "write beyond file size");
   }
-  co_return co_await storage_->write(ui, fh.inode, off, buf, len);
+  // truncate fencing, same sequence as the daemon's single write
+  // (FuseOps.cc): begin (snapshot + stripe extension) -> storage write ->
+  // finish; the guard keeps finishWrite on the error path too.
+  auto begin = co_await beginWrite(ui, fh, off, len);
+  CO_RETURN_ON_ERROR(begin);
+  auto truncateVer = *begin;
+  auto onError = folly::makeGuard([&]() { finishWrite(fh, truncateVer, off, -1); });
+
+  auto res = co_await storage_->write(ui, fh.inode, off, buf, len);
+  CO_RETURN_ON_ERROR(res);  // guard runs finishWrite(ret = -1)
+
+  onError.dismiss();
+  finishWrite(fh, truncateVer, off, *res);
+  co_return res;
 }
 
 CoTryTask<void> NativeClientImpl::sync(const meta::UserInfo &ui, FileHandle &fh) {
-  CO_RETURN_ON_ERROR(co_await meta_->sync(ui, fh.inode, /*read=*/false, /*written=*/true, std::nullopt));
+  // Forward the truncate-versioned length hint accumulated by finishWrite
+  // (daemon: FuseClients sync() passes guard->hintLength). The meta server
+  // applies it only when its truncateVer still matches the file's, which is
+  // what fences writes that straddled a concurrent truncate.
+  auto res = co_await meta_->sync(ui, fh.inode, /*read=*/false, /*written=*/true, fh.hintLength);
+  if (res.hasError()) {
+    // daemon: clearHintLength() on sync failure — next sync must not trust
+    // the local hint either
+    fh.hintLength = std::nullopt;
+    co_return makeError(std::move(res.error()));
+  }
+  if (res->isFile()) {
+    // refresh the fencing snapshot from the server's view (daemon:
+    // RcInode::update — truncateVer is monotonic, dynStripe refresh)
+    fh.truncateVer = std::max(fh.truncateVer, res->asFile().truncateVer);
+    fh.dynStripe = res->asFile().dynStripe;
+  }
+  // hint consumed by a successful sync — a fresh write extent starts from
+  // zero (daemon: DynamicAttr::update resets the hint when written==synced)
+  fh.hintLength = meta::VersionedLength{0, 0};
   co_return Void{};
 }
 
 CoTryTask<void> NativeClientImpl::close(const meta::UserInfo &, FileHandle &) {
   co_return Void{};
+}
+
+// ---- truncate fencing (mirrors RcInode::beginWrite / RcInode::finishWrite,
+// FuseOps.cc — the daemon-side reference for both the single-write path and
+// the IoRing batched path) ----
+
+CoTryTask<uint64_t> NativeClientImpl::beginWrite(const meta::UserInfo &ui, FileHandle &fh, uint64_t off, uint64_t len) {
+  // Extend the dynamic stripe when this write range needs more stripes than
+  // currently allocated, then return the current truncate version as the
+  // fencing snapshot. Files without dynamic striping (dynStripe == 0) take
+  // the pure-local fast path — no RPC, exactly like the daemon.
+  const auto &file = fh.inode.asFile();
+  auto stripe = std::min((uint32_t)folly::divCeil(off + len, (uint64_t)file.layout.chunkSize),
+                         file.layout.stripeSize);
+  if (!fh.dynStripe || fh.dynStripe >= stripe) {
+    // don't need update dynamic stripe
+    co_return fh.truncateVer;
+  }
+  auto res = co_await meta_->extendStripe(ui, fh.inode.id, stripe);
+  CO_RETURN_ON_ERROR(res);
+  if (res->isFile()) {
+    // refresh the local view from the response (daemon: RcInode::update —
+    // truncateVer is monotonic; dynStripe is whatever the server now has)
+    fh.truncateVer = std::max(fh.truncateVer, res->asFile().truncateVer);
+    fh.dynStripe = res->asFile().dynStripe;
+  }
+  if (fh.dynStripe && fh.dynStripe < stripe) {
+    co_return makeError(MetaCode::kFoundBug, "dynamic stripe still too small after extend");
+  }
+  co_return fh.truncateVer;
+}
+
+void NativeClientImpl::finishWrite(FileHandle &fh, uint64_t truncateVer, uint64_t off, ssize_t ret) {
+  // A successful write merges its extent into the length hint, stamped with
+  // the truncate version captured at beginWrite. A failed write clears the
+  // hint (mergeHint with nullopt) so the next sync asks the meta server for
+  // the authoritative length instead of trusting a possibly-stale view.
+  std::optional<meta::VersionedLength> newHint = std::nullopt;
+  if (ret >= 0) {
+    newHint = meta::VersionedLength{ret ? off + ret : 0, truncateVer};
+  }
+  fh.hintLength = meta::VersionedLength::mergeHint(fh.hintLength, newHint);
 }
 
 // ---------- production adapters ----------
@@ -122,6 +206,10 @@ CoTryTask<meta::Inode> MetaOpsAdapter::create(const meta::UserInfo &ui,
 
 CoTryTask<meta::Inode> MetaOpsAdapter::truncate(const meta::UserInfo &ui, meta::InodeId id, uint64_t len) {
   co_return co_await impl_->truncate(ui, id, len);
+}
+
+CoTryTask<meta::Inode> MetaOpsAdapter::extendStripe(const meta::UserInfo &ui, meta::InodeId id, uint32_t stripe) {
+  co_return co_await impl_->extendStripe(ui, id, stripe);
 }
 
 CoTryTask<meta::Inode> MetaOpsAdapter::sync(const meta::UserInfo &ui,
@@ -326,13 +414,31 @@ CoTryTask<std::vector<ssize_t>> NativeClientImpl::batch_read(const meta::UserInf
 CoTryTask<std::vector<ssize_t>> NativeClientImpl::batch_write(const meta::UserInfo &ui,
                                                               FileHandle &fh,
                                                               std::span<NativeClient::ConstBatchIO> ios) {
-  std::vector<ssize_t> results(ios.size(), 0);
+  uint64_t maxEnd = 0;
   for (auto &io : ios) {
     if (io.len > 0 && io.offset + io.len > fh.size) {
       co_return makeError(StatusCode::kInvalidArg, "batch_write beyond file size");
     }
+    maxEnd = std::max(maxEnd, io.offset + io.len);
   }
-  co_return co_await storage_->batch_write(ui, fh.inode, ios);
+  // truncate fencing for the whole batch (the FUSE ring fences every entry
+  // before its single submit; a batch here is one file, so one beginWrite
+  // over the furthest extent covers all entries with one snapshot — and one
+  // extendStripe RPC at most). A beginWrite failure aborts the batch: the
+  // stripe state is unknown, no entry can proceed safely.
+  auto begin = co_await beginWrite(ui, fh, /*off=*/0, maxEnd);
+  CO_RETURN_ON_ERROR(begin);
+  auto truncateVer = *begin;
+  auto onError = folly::makeGuard([&]() { finishWrite(fh, truncateVer, 0, -1); });
+
+  auto res = co_await storage_->batch_write(ui, fh.inode, ios);
+  CO_RETURN_ON_ERROR(res);  // guard runs finishWrite(ret = -1) — hint cleared
+
+  onError.dismiss();
+  for (size_t i = 0; i < ios.size(); ++i) {
+    finishWrite(fh, truncateVer, ios[i].offset, (*res)[i]);
+  }
+  co_return res;
 }
 
 CoTryTask<std::vector<ssize_t>> StorageOpsAdapter::batch_read(const meta::UserInfo &ui,

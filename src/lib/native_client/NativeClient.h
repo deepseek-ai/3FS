@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -36,6 +37,22 @@ class NativeClient {
   struct FileHandle {
     meta::Inode inode;
     uint64_t size;  // declared total file length in bytes
+
+    // ---- truncate-fencing state (mirrors the FUSE daemon's per-inode
+    // DynamicAttr, see IoRing.cc beginWrite/finishWrite and FuseOps.cc
+    // hf3fs_write). beginWrite snapshots truncateVer before the storage
+    // write; finishWrite stamps the merged write extent into hintLength
+    // with that snapshot; sync forwards hintLength and the meta server
+    // only applies a hint whose truncateVer still matches the file's —
+    // so a write that straddles a concurrent truncate cannot resurrect
+    // the pre-truncate file length. ----
+    /** largest truncate version known for this file (open/extendStripe/sync). */
+    uint64_t truncateVer = 0;
+    /** current dynamic stripe count (0 = dynamic striping not enabled). */
+    uint32_t dynStripe = 0;
+    /** write-length hint; nullopt after a failed write or failed sync
+     *  (conservative, same mergeHint semantics as the daemon). */
+    std::optional<meta::VersionedLength> hintLength = meta::VersionedLength{0, 0};
   };
 
   /** One (offset, buffer, length) in a batch. Mirrors USRBIO's per-entry
