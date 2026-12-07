@@ -596,8 +596,8 @@ int hf3fs_reg_fd(int fd, uint64_t flags) {
 }
 
 void hf3fs_dereg_fd(int fd) {
-  auto is3fs = hf3fs_is_hf3fs(fd);
-  if (!is3fs || fd < 0 || fd >= (int)regfds.size()) {
+  // a registered fd was checked by hf3fs_reg_fd(), so skip the ioctl round trip to the fuse daemon here
+  if (fd < 0 || fd >= (int)regfds.size()) {
     return;
   }
 
