@@ -500,6 +500,25 @@ def main():
   parser.add_argument("-V", "--verbose", action="store_true", help="Show verbose output")
   args = parser.parse_args()
 
+  if args.chain_table_type == "CR" and args.group_size == 1:
+    if args.existing_incidence_matrix is not None:
+      parser.error("rebalancing single-replica chains is unsupported")
+    targets = args.min_targets_per_disk if args.num_targets_per_disk is None else args.num_targets_per_disk
+    if args.num_nodes < 1 or targets < 1:
+      parser.error("single-replica placement requires positive node and target counts")
+    if args.num_groups is not None and args.num_groups != args.num_nodes * targets:
+      parser.error("single-replica placement requires one group per target slot")
+
+    # Singleton groups have no peer recovery traffic to balance.
+    matrix = {(node, slot * args.num_nodes + node): True
+              for slot in range(targets) for node in range(1, args.num_nodes + 1)}
+    output_path = os.path.join(args.output_path, f"DataPlacementModel-v_{args.num_nodes}-r_{targets}-k_1")
+    os.makedirs(output_path, exist_ok=True)
+    with open(os.path.join(output_path, "incidence_matrix.pickle"), "wb") as fout:
+      pickle.dump(matrix, fout)
+    logger.success(f"saved solution to: {output_path}")
+    return
+
   if args.existing_incidence_matrix is None:
     DataPlacementModel(
       args.chain_table_type,
