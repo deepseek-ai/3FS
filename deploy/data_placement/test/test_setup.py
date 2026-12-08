@@ -1,10 +1,26 @@
 from collections import Counter
 import glob
 import os.path
+import pickle
 import pytest
+import sys
 
-from src.model.data_placement import DataPlacementModel
+from src.model.data_placement import DataPlacementModel, main
 from src.setup.gen_chain_table import generate_chains
+
+
+@pytest.mark.parametrize("num_nodes,target_option,targets", [(1, "-r", 3), (3, "-min_r", 2)])
+def test_single_replica_cr_placement(tmp_path, monkeypatch, num_nodes, target_option, targets):
+  monkeypatch.setattr(sys, "argv", ["data_placement.py", "-type", "CR", "-k", "1", "-v", str(num_nodes),
+                                    target_option, str(targets), "-o", str(tmp_path)])
+  main()
+  matrix_path, = tmp_path.glob("DataPlacementModel-*/incidence_matrix.pickle")
+  with matrix_path.open("rb") as fin:
+    matrix = pickle.load(fin)
+  chains = generate_chains("CR", 1, num_nodes, 2, targets, 1, 9, matrix)
+  assert len(chains) == num_nodes * 2 * targets
+  assert all(len(chain.target_list) == 1 for chain in chains)
+  assert [chain.target_list[0].node_id for chain in chains] == list(range(1, num_nodes + 1)) * (2 * targets)
 
 
 @pytest.mark.parametrize('num_nodes, num_disks_per_node, num_targets_per_disk, num_replicas', [(5, 10, 6, 2), (10, 10, 9, 3)])
