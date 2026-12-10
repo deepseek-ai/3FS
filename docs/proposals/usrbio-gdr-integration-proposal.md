@@ -1,18 +1,26 @@
 # Proposal: GPU Direct RDMA (GDR) for 3FS usrbio
 
-- **Status:** Draft
+- **Status:** Draft (Revised v2 — Dual-Container DMA-BUF Architecture)
 - **Authors:** @SimonCqk
-- **Last Updated:** 2026-03-17
+- **Last Updated:** 2026-12-10
 
 ---
 
 ## 1. Motivation
 
-In current implementation, when GPU workloads need to read or write data through 3FS, they must bounce through host buffers — the storage service transfers data to host RAM via RDMA, and the application then copies it to GPU memory (or vice versa for writes). This host bounce adds latency, consumes CPU memory bandwidth, and becomes a throughput bottleneck for large sequential reads and medium random reads common in model training and inference.
+In the current 3FS `usrbio` implementation, GPU workloads must bounce data through host shared memory (`/dev/shm`): the storage service transfers data to host DRAM via RDMA, and the application copies it between host DRAM and GPU HBM over PCIe. This host bounce doubles PCIe traffic, wastes host memory bandwidth and CPU cycles, and increases tail latency for training dataloaders, checkpointing, and inference KV-cache offloading.
 
-GPU Direct RDMA (GDR) eliminates this bounce by allowing read from and write to GPU VRAM (or other accelerator device memory in the future) directly over PCIe. With GDR, data moves on a single path — storage server → RDMA → GPU VRAM — with zero CPU-side copies.
+GPU Direct RDMA (GDR) eliminates the host bounce buffer by allowing storage servers to RDMA Read/Write directly from/to GPU HBM over PCIe P2P.
 
-This proposal introduces GDR as a first-class capability, defining API contracts, registration flows, lifecycle ordering, and data paths for GPU memory through.
+### Why a First-Principles Dual-Container Design Matters
+
+In production AI clusters (Kubernetes / Slurm / Docker), **the 3FS FUSE daemon (`hf3fs_fuse_main`) and training/inference processes run in separate containers on the same host**. Designing GDR strictly from hardware, Linux kernel, and container-isolation first principles yields three invariants:
+
+1. **RDMA PD/QP Ownership (`Container F`):** InfiniBand/RoCE hardware requires every `ibv_mr` used in a transfer to belong to the same `ibv_pd` (and `ibv_context`) as the Queue Pair (`QP`). Because 3FS centralizes storage QPs in `hf3fs_fuse_main` to avoid $R \times S$ QP explosion and keep storage fabric credentials isolated from tenant containers, `Container F` must remain the sole owner of `ibv_context`, `ibv_pd`, `ibv_mr`, and `IBSocket` QPs.
+2. **GPU Memory & Container Isolation (`Container T`):** `Container F` is a node-level daemon and must **not** mount `/dev/nvidia*`, link `libcuda.so`/`libcudart.so`, or create CUDA primary contexts (~300–600 MB HBM per GPU, breaking `EXCLUSIVE_PROCESS`, MIG, and `nvidia-smi --gpu-reset`). Conversely, `Container T` must **not** receive `Container F`'s `uverbs cmd_fd` or shared `ibv_pd`.
+3. **Kernel-Enforced Lifecycle & Hardware Ordering:** Cross-container memory registration cannot rely on legacy CUDA IPC (`cudaIpcOpenMemHandle` + `nvidia_peermem`, which fails with `EFAULT` on cross-process pointers, fails with `cudaErrorAlreadyMapped` on multiple PyTorch `CUDACachingAllocator` views in the same slab, fails on CUDA VMM `cuMemCreate` / `expandable_segments:True`, breaks under `CUDA_VISIBLE_DEVICES` ordinal remapping, and leaks on crash). Likewise, GPU read visibility requires hardware PCIe flushing—not a device-wide `cudaDeviceSynchronize()`.
+
+This proposal specifies a **Linux DMA-BUF + `AF_UNIX` `SOCK_SEQPACKET` (`SCM_RIGHTS`) + Connection-as-Lease + PCIe-Affine Routing + Loopback GDR Flush** architecture that satisfies all three invariants.
 
 ---
 
@@ -20,363 +28,289 @@ This proposal introduces GDR as a first-class capability, defining API contracts
 
 ### Goals
 
-1. Extend usrbio with explicit `_device` APIs for GPU (or other accelerator devices) memory alongside the original host API, sharing lifecycle operations (`iovunlink`, `iovdestroy`) across both paths.
-2. Enable the fuse daemon and storage client RDMA data path to transfer data directly to/from accelerator VRAM, bypassing host memory bounce buffers.
-3. Define deterministic compile-time and runtime fallback behavior for CPU-only environments.
-4. Specify the complete RDMA memory registration design for GPU buffers, including cross-process IPC import.
-5. Support both single-process (app allocates + does I/O) and cross-process (app allocates, fuse daemon does I/O) deployment models.
+1. **Clean Dual-Container Ownership:** `Container T` exports externally owned CUDA memory as a transient Linux `dma-buf` FD and closes it immediately after `SCM_RIGHTS` transfer; `Container F` registers the MR via `ibv_reg_dmabuf_mr()` on PCIe-affine storage HCAs only and closes the FD immediately, with **zero `/dev/nvidia*` and zero CUDA dependencies** in `Container F`.
+2. **Minimal, Unconditional C ABI & First-Class Python/PyTorch Support:** Provide a clean, versioned, unconditionally exported C API (`hf3fs_gdr_probe`, `hf3fs_iov_register`, `hf3fs_iov_unregister`, `hf3fs_iov_mem_type`) plus zero-copy PyTorch tensor bindings—with zero `#ifdef` header divergence, zero CUDA Toolkit build dependencies (`dlopen("libcuda.so.1")` in the client library only), and zero silent fallback to host memory.
+3. **Modern CUDA Allocator Compatibility:** Natively support `cudaMalloc`, CUDA VMM (`cuMemCreate`/`cuMemMap`, PyTorch `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`), `cudaMallocAsync`, and arbitrary sub-allocation tensor views (with automatic 64 KiB outward alignment and Managed Memory rejection).
+4. **Full Multi-GPU / Multi-HCA Bandwidth:** Raise `IBDevice::kMaxDeviceCnt` to 16, add pure-sysfs PCIe topology discovery (`PIX > PXB > PHB > SYS`), sparse `RDMARemoteBuf` rkey serialization, and per-HCA `TransportPool` / `IBSocket` affinity routing so every GPU's traffic stays on its local PCIe-switch HCA.
+5. **Hardware-Correct Coherency & Sparse Holes Without CUDA in FUSE:** Use a per-HCA self-connected RC loopback QP (`IBLoopback`) for batched 4-byte RDMA Read GDR flushes before read CQEs (eliminating user `iovsync` and device-wide `cudaDeviceSynchronize()`) and async RDMA Write hole zero-filling.
+6. **Storage Checksum Integrity:** Ensure `FeatureFlags::SERVER_COMPUTE_CHECKSUM` is Head-only and cleared before chain forwarding so Middle/Tail replicas validate Head's materialized checksum rather than overwriting it.
 
 ### Non-Goals
 
-1. Non-CUDA accelerator backends (AMD ROCm, Intel Level Zero, etc.) for now.
-2. Guaranteed performance parity with host path for all workload shapes.
+1. Legacy proprietary `nvidia.ko` + `nvidia_peermem` cross-process registration (clusters should run `nvidia-open` R515+/R550+, which is NVIDIA's default and mandatory on Hopper/Blackwell).
+2. Non-CUDA accelerators (ROCm/Level Zero) in the initial client loader, though the `hf3fs_mem_type` enum, `hf3fs_iov_reg_opts` struct, and DMA-BUF FUSE server are vendor-neutral by construction.
+3. Cross-process GPU buffer re-opening (`hf3fs_iovopen_device`)—each process registers its own device buffer with `GdrServer`.
 
 ---
 
-## 3. Design
+## 3. API Design
 
-### 3.1 API
+### 3.1 C ABI (`src/lib/api/hf3fs_usrbio.h`)
 
-This proposal extends the existing usrbio C API surface with explicit `_device` variants for accelerator memory (GPU today, extensible to other device types), keeping the original host API unchanged and backward compatible. Device intent is expressed through separate entry points with a `device_id` parameter:
+All host APIs (`hf3fs_iovcreate`, `hf3fs_iovopen`, `hf3fs_iovwrap`, `hf3fs_iorcreate*`, `hf3fs_prep_io`, `hf3fs_submit_ios`, `hf3fs_wait_for_ios`) remain unchanged.
+
+GDR introduces **four unconditionally declared C functions** (zero `#ifdef HF3FS_ENABLE_GDR` in the public header, safe for C99, C++20, Rust `bindgen`, and Python bindings). External device buffer registration is the primary primitive—no `block_size` dead parameter, no caller-supplied `id[16]`, no redundant `device_id`, and no `hf3fs_iovsync()`:
 
 ```c
-// Host memory: original API, unchanged
-hf3fs_iovcreate(&iov, mount, size, block_size, /*numa=*/0);   // NUMA node 0
+enum hf3fs_mem_type {
+  HF3FS_MEM_HOST = 0,
+  HF3FS_MEM_CUDA = 1,
+};
 
-// Device memory: explicit device id specify
-hf3fs_iovcreate_device(&iov, mount, size, block_size, /*device_id=*/0);  // GPU 0
+#define HF3FS_IOV_REG_ALLOW_RELAXED_ORDERING (1ULL << 0)
+
+struct hf3fs_iov_reg_opts {
+  uint32_t struct_size;          // sizeof(struct hf3fs_iov_reg_opts)
+  uint32_t mem_type;             // enum hf3fs_mem_type (HF3FS_MEM_CUDA)
+  uint64_t flags;                // e.g. HF3FS_IOV_REG_ALLOW_RELAXED_ORDERING
+  const char *mount_point;       // target 3FS mount point
+  void *ptr;                     // externally owned CUDA device pointer (any alignment)
+  size_t size;                   // byte length of the view
+};
+
+struct hf3fs_gdr_caps {
+  uint32_t struct_size;          // sizeof(struct hf3fs_gdr_caps)
+  bool supported;                // true iff client dmabuf + FUSE + affine HCA all succeed
+  uint32_t alignment;            // recommended alignment (65536 bytes)
+  uint32_t affine_nic_count;     // number of affine storage HCAs for this GPU
+  uint64_t max_reg_bytes;        // maximum single registration size
+};
+
+// End-to-end capability probe (client dmabuf check + UDS probe to FUSE for this mount/GPU)
+int hf3fs_gdr_probe(const char *hf3fs_mount_point,
+                    int cuda_device_id,
+                    struct hf3fs_gdr_caps *out_caps);
+
+// Register externally owned device memory with FUSE via DMA-BUF FD.
+// Auto-detects GPU PCI BDF, auto-generates iov->id, outward-aligns to 64 KiB.
+// Never falls back to host memory; returns 0 or -errno.
+int hf3fs_iov_register(struct hf3fs_iov *iov, const struct hf3fs_iov_reg_opts *opts);
+
+// Unpublish from FUSE, wait for all in-flight I/Os to drain, and deregister IB MRs.
+// Synchronous barrier: once this returns 0, caller may safely cudaFree() the buffer.
+// hf3fs_iovdestroy() transparently invokes hf3fs_iov_unregister() for device IOVs.
+int hf3fs_iov_unregister(struct hf3fs_iov *iov);
+
+// Returns HF3FS_MEM_CUDA for a registered device IOV, HF3FS_MEM_HOST otherwise.
+enum hf3fs_mem_type hf3fs_iov_mem_type(const struct hf3fs_iov *iov);
 ```
 
-The host lifecycle functions — `hf3fs_iovcreate`, `hf3fs_iovopen`, `hf3fs_iovwrap` — retain their original semantics. The device API provides three parallel entry points:
+### 3.2 Synchronization Contract (No `hf3fs_iovsync`)
 
-- `hf3fs_iovcreate_device(iov, mount, size, block_size, device_id)` — always available; falls back to host memory if GDR is unavailable.
-- `hf3fs_iovopen_device(iov, id, mount, size, block_size, device_id)` — only available when `HF3FS_GDR_ENABLED` is defined at compile time.
-- `hf3fs_iovwrap_device(iov, device_ptr, id, mount, size, block_size, device_id)` — only available when `HF3FS_GDR_ENABLED` is defined at compile time.
+- **Reads (Storage → GPU):** Before posting a read CQE into the `IoRing`, `StorageClientImpl` / `IOBuffer::zeroRangeAsync` performs a batched 4-byte loopback `IBV_WR_RDMA_READ` flush against the affine HCA's GPU MR. When `hf3fs_wait_for_ios()` returns, data is already visible in GPU HBM—the application may launch dependent CUDA kernels immediately without calling any sync API.
+- **Writes (GPU → Storage):** Before calling `hf3fs_prep_io()` / `hf3fs_submit_ios()`, the application synchronizes **only the producer CUDA stream** (`cudaStreamSynchronize(stream)` or `cudaEventSynchronize(event)`). Other concurrent training/NCCL streams on the same GPU are never stalled.
 
-**Fallback behavior:** Two independent gates govern whether the GPU path is actually taken. At compile time, `#ifdef HF3FS_GDR_ENABLED` strips all GPU code when OFF — `iovopen_device` and `iovwrap_device` are not even declared in the header. At runtime, `hf3fs_gdr_available()` means the GDR manager initialized successfully and a GPU memory-region cache is available. Lower-level failures such as verbs registration or driver/`nvidia_peermem` issues may still surface during buffer creation or first-use registration in the fuse daemon.
+### 3.3 Python / PyTorch API (`hf3fs_py_usrbio` & `hf3fs_fuse/io.py`)
+
+- `gdr_probe(mount_point, device_id=0)` → dict `{supported, alignment, affine_nic_count, max_reg_bytes}`.
+- `make_gpu_iovec(tensor_or_ptr, mount_point, size=None, flags=0)` accepts PyTorch `torch.Tensor` (`data_ptr()` / `nbytes`), `__cuda_array_interface__` objects, or raw `(ptr, size)`.
+- The Python wrapper pins a reference to the backing tensor so Python GC cannot free CUDA memory before `hf3fs_iov_unregister()` completes, supports `with make_gpu_iovec(...) as iov:`, and explicitly rejects Python host buffer-protocol access (`memoryview` / `def_buffer`) to prevent CPU dereference `SIGSEGV`.
 
 ---
 
 ## 4. Architecture
 
-### 4.1 Process Model
+### 4.1 Dual-Container Process & Ownership Model
 
-3FS GPU I/O always involves two OS processes — the application and the fuse daemon. The diagram below shows the control plane (buffer publication and import) alongside the data plane (RDMA transfer):
-
-```
-┌─────────────── Application Process ───────────────┐
-│                                                     │
-│  usrbio _device API                                 │
-│  ┌───────────────────────────────────────────┐      │
-│  │ iovcreate_device / iovwrap_device         │      │
-│  │   → cudaMalloc or wrap existing devicePtr │      │
-│  │   → export cudaIpcMemHandle               │      │
-│  │   → publish .gdr symlink to namespace     │      │
-│  └───────────────────────────────────────────┘      │
-│                                                     │
-│  Submit I/O via host shared-memory ring             │
-│  (hf3fs_prep_io → hf3fs_submit_ios)                │
-└─────────────────────┬───────────────────────────────┘
-                      │  namespace + SHM ring
-                      ▼
-┌─────────────── Fuse Daemon Process ───────────────┐
-│                                                     │
-│  Import GPU buffer                                  │
-│  ┌───────────────────────────────────────────┐      │
-│  │ parse .gdr URI → cudaIpcOpenMemHandle     │      │
-│  │   → obtain daemon-local devicePtr         │      │
-│  │   → ibv_reg_mr on GPU memory (daemon MR)  │      │
-│  └───────────────────────────────────────────┘      │
-│                                                     │
-│  Dispatch I/O                                       │
-│  ┌───────────────────────────────────────────┐      │
-│  │ UUID → GpuShmBufForIO → RDMABufUnified    │      │
-│  │ StorageClient builds RDMA request         │      │
-│  │   (no CPU dereference on GPU ptr)         │      │
-│  └──────────────────┬────────────────────────┘      │
-└─────────────────────┼───────────────────────────────┘
-                      │  RDMA READ / WRITE
-                      ▼
-              ┌───────────────┐        ┌────────────────┐
-              │  HCA / NIC    │◄──────►│ Storage Server  │
-              │  nvidia_peermem│        │ disk / cache    │
-              │  + GPU MR     │        └────────────────┘
-              └───────┬───────┘
-                      │ PCIe (zero-copy)
-                      ▼
-              ┌───────────────┐
-              │  GPU VRAM     │
-              └───────────────┘
+```text
++--------------------------------------------+       +---------------------------------------------+
+|  Container T (Training / Inference)        |       |  Container F (hf3fs_fuse_main)              |
+|  Devices: /dev/nvidia* (NO /dev/infiniband)|       |  Devices: /dev/infiniband, /dev/fuse        |
+|  CUDA: libcuda.so.1 via dlopen()           |       |  CUDA: NONE (zero /dev/nvidia*, zero CUDA)  |
+|                                            |       |                                             |
+|  App / PyTorch                             |       |  GdrServer (epollThread + drainThread)      |
+|   |- CUDA buffer / Tensor (HBM)            |       |   |- SO_PEERCRED auth + per-UID quotas      |
+|   |- CudaDriverLoader                      |       |   |- PciTopology (/sys PCIe affinity)       |
+|   |   cuMemGetHandleForAddressRange()      |       |   |- ibv_reg_dmabuf_mr() -> ScopedFd.reset()|
+|   |- hf3fs_iov_register()                  |       |   `- IovTable::addGpuIov(uuid, GpuShmBuf)   |
+|   |   sendmsg(SCM_RIGHTS, dmabuf_fd) ------+-------+--> AF_UNIX SOCK_SEQPACKET (shared UDS dir)  |
+|   |   ScopedFd.reset() (immediate close)   |  UDS  |   (discovered via <mnt>/3fs-virt/gdr-sock)  |
+|   |                                        |       |                                             |
+|   `- USRBIO hf3fs_ior (shared /dev/shm) ---+-------+--> IoRing worker -> StorageClientImpl       |
+|       prep_io(iov.id, bufOff) / wait       |  SHM  |    |- TransportPool (per-HCA preferredDev)  |
+|                                            |       |    |- RDMA Read/Write <-> Storage Nodes     |
++---------------------+----------------------+       |    `- IBLoopback (4B flush & hole zeroFill) |
+                      |                              +----------------------+----------------------+
+======================|========== Linux Kernel (>= 5.12) ===================|=======================
+                      |                                                     |
+           nvidia-open (dma_buf_ops) <---- dma_buf_attachment ----> mlx5_ib (ibv_reg_dmabuf_mr)
+           dma_buf_move_notify()           (kernel-pinned)                 |
+                      |                                                    | PCIe P2P DMA
+                  [ GPU HBM ] <=====================================> [ Storage HCA ] <== IB/RoCE ==> [ 3FS Storage Nodes ]
 ```
 
-The two processes communicate through:
-1. **Filesystem namespace:** symlinks in `/mount/3fs-virt/iovs/` carry buffer metadata (UUID, device ID, IPC handle).
-2. **CUDA IPC:** the 64-byte `cudaIpcMemHandle_t` is hex-encoded in the symlink target URI.
-3. **Shared memory ring:** the I/O ring (`IoArgs`, `IoSqe`, `IoCqe`) lives in POSIX SHM for submission/completion.
+### 4.2 Descriptor Ownership & Fault-Recovery Invariants
 
-### 4.2 Key Data Structures
-
-#### Application side
-
-- `hf3fs_iov` remains the user-visible object for both host and GPU (accelerator) buffers. `iov->base` is either an `mmap` host pointer or a device pointer.
-- `GpuIovHandle` carries GPU-local state: `devicePtr`, `deviceId`, ownership flags, exported `cudaIpcMemHandle_t`, and the process-local RDMA registration.
-- `GDRManager` owns runtime capability detection and GPU-to-IB affinity discovery.
-- `AcceleratorMemoryRegionCache` caches MR registrations by `devicePtr` to avoid repeated `ibv_reg_mr` calls.
-
-#### Fuse daemon side
-
-- `GpuShmBuf` holds an imported GPU buffer: device pointer, `deviceId`, size, and a daemon-local `AcceleratorMemoryRegion`.
-- `GpuShmBufForIO` is an offsetted view over `GpuShmBuf` for a single I/O operation; `ptr()` returns a GPU address (not CPU-dereferenceable) and `memh()` produces an `IOBuffer` backed by `RDMABufUnified(Gpu)`.
-- `RDMABufAccelerator` is the GPU RDMA wrapper providing address, length, and `getMR()` for building verbs requests.
-
-**Invariant:** `iov->iovh` is polymorphic — for host buffers it points to `ShmBuf*`, for GPU buffers it points to `GpuIovHandle*`. The runtime discriminant is `iov->numa == kGpuIovMagicNuma` combined with presence in the global `gGpuIovHandles` map.
+| Resource | Single Authoritative Owner | Lifetime & Cleanup Guarantee |
+|---|---|---|
+| **GPU VRAM allocation** | Container T (application / PyTorch) | Never freed by 3FS. If freed prematurely or on `SIGKILL`, `nvidia-open` dynamic `dma-buf` invokes `dma_buf_move_notify()`, immediately revoking the hardware MKey in `mlx5_ib`. |
+| **Transient `dmabuf_fd`** | Neither container long-term | Container T calls `close(dmabuf_fd)` immediately after `sendmsg(SCM_RIGHTS)`. Container F calls `close(dmabuf_fd)` immediately after `ibv_reg_dmabuf_mr()` (kernel `ib_umem_dmabuf_get()` holds a `struct dma_buf` reference tied strictly to the `ibv_mr`). Zero FD leakage in either container. |
+| **`ibv_mr` / `ibv_pd` / `QP`** | Container F (`hf3fs_fuse_main`) | Bound to the client's UDS `SOCK_SEQPACKET` session. Normal `kUnregister` removes from `IovTable`, synchronously drains in-flight `GpuShmBufForIO`s, runs `ibv_dereg_mr()`, then ACKs. Client crash/disconnect delivers `EPOLLHUP`/`EOF`, automatically draining and deregistering all session MRs. FUSE crash closes `uverbs` FD, releasing all kernel `dma_buf` pins immediately. |
+| **Control-plane identity** | `SO_PEERCRED` UID/GID + UDS session | Immune to PID namespace isolation, multi-threaded TID vs TGID mismatch, read-only mounts, and `ls /3fs-virt/iovs` `releasedir` side effects. |
 
 ---
 
-## 5. Implementation
+## 5. Detailed Design
 
-### 5.1 GDR Action Chain & Metadata Contract
+### 5.1 Zero-CUDA Build & Dynamic Client Driver Loading
 
-A GPU buffer flows through the following chain: the application calls a `_device` API entry point (`UsrbIo.cc`), which delegates to `UsrbIoGdr.cc` for GPU buffer creation, CUDA IPC export, and local MR registration via `AcceleratorMemory`. The buffer is then published as a fuse namespace symlink with filename `{uuid}.gdr.d{device_id}` pointing to a URI that encodes device ID, size, and the hex-encoded 64-byte CUDA IPC handle:
+- **Build (`cmake/Gdr.cmake`):** 3FS never searches for `CUDAToolkit` and never links `CUDA::cudart` or `CUDA::cuda_driver`. `cmake/Gdr.cmake` only probes `libibverbs` via `check_symbol_exists(ibv_reg_dmabuf_mr "infiniband/verbs.h" HF3FS_HAVE_IBV_REG_DMABUF_MR)`. Every binary (`hf3fs_fuse_main`, `storage_main`, `meta_main`, `mgmtd_main`, `libhf3fs_api_shared.so`) has **zero `DT_NEEDED` on `libcuda` or `libcudart`**.
+- **Client Loader (`src/lib/api/CudaDriverLoader.{h,cc}`):** Embeds self-contained NVIDIA Driver C ABI constants and lazily `dlopen("libcuda.so.1", RTLD_LAZY | RTLD_LOCAL)` + `cuInit(0)` via `std::call_once`:
+  - `probeDevice(cuda_device_id)`: calls `cuDeviceGet`, `cuDeviceGetPCIBusId`, and `cuDeviceGetAttribute(CU_DEVICE_ATTRIBUTE_DMA_BUF_SUPPORTED)` **without creating a CUDA context**.
+  - `exportDmabuf(ptr, size)`: verifies `CU_POINTER_ATTRIBUTE_MEMORY_TYPE == CU_MEMORYTYPE_DEVICE` and **`CU_POINTER_ATTRIBUTE_IS_MANAGED == 0`** (rejecting Managed Memory), queries `cuMemGetAddressRange()`, outward-aligns `[ptr, ptr + size)` to 64 KiB within the underlying allocation, best-effort sets `CU_POINTER_ATTRIBUTE_SYNC_MEMOPS = 1` (ignoring `CUDA_ERROR_NOT_SUPPORTED` for VMM allocations), and calls `cuMemGetHandleForAddressRange(..., CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD, 0)`.
 
-```
-gdr://v1/device/{device_id}/size/{size}/ipc/{hex-encoded-64-byte-handle}
-```
+### 5.2 Control-Plane UDS Protocol (`src/lib/common/GdrProtocol.h`, `src/fuse/GdrServer.{h,cc}`)
 
-On the fuse daemon side, `IovTable` parses this URI, imports the CUDA IPC handle, and creates a daemon-local MR. During I/O dispatch, `IoRing` / `FuseClients` resolve the UUID to a `GpuShmBufForIO`, which is carried through the submission ring and ultimately consumed by `RDMABufUnified` — the uniform RDMA abstraction used by `IBSocket` / `StorageClient` to issue `ibv_post_send`.
+`GdrServer` listens on an `AF_UNIX` `SOCK_SEQPACKET` pathname socket placed in a directory bind-mounted into both containers (discovered via `HF3FS_GDR_SOCK_PATH` or read-only virtual symlink `<mount>/3fs-virt/gdr-sock`, inode `InodeId::gdrSock()`). Pathname sockets work across isolated PID, IPC, Network, and Mount namespaces without `--ipc=host` or `--pid=host`.
 
-The `hf3fs_iov` struct is shared across host and GPU paths — GDR reuses the same fields with different semantics:
+Fixed-size standard-layout messages (`kProtocolMagic = 0x33465347`, `kProtocolVersion = 1`):
 
-```c
-struct hf3fs_iov {
-  uint8_t *base;           // Host: mmap host pointer
-                           // GPU:  CUDA device pointer (NOT CPU-dereferenceable)
-  hf3fs_iov_handle iovh;   // Host: ShmBuf*
-                           // GPU:  GpuIovHandle* (carries deviceId, IPC handle, local MR)
-  char id[16];             // 16-byte UUID, same for both paths
-  char mount_point[256];
-  size_t size;
-  size_t block_size;
-  int numa;                // Host: NUMA node (>= 0) or no binding (< 0)
-                           // GPU:  kGpuIovMagicNuma (-0x6472), runtime type discriminant
-};
-```
+- **`Op::kProbe`:** `{ pciBusId[32] }` → `{ errNo, alignment, affineNicCount, affineDevMask, maxRegBytes, supported, flushRequired }`
+- **`Op::kRegister` (+ `SCM_RIGHTS` `dmabuf_fd`):** `{ pciBusId[32], alignedIova, alignedLen, viewOffset, viewLen, flags }` → `{ errNo, affineDevMask, iovId[16] }`
+  - Validates `alignedIova != 0`, 64 KiB alignment of `alignedIova`/`alignedLen`, `alignedLen <= maxRegBytes`, view bounds, normalized PCI BDF, and per-UID count/byte quotas (`max_iovs_per_uid`, `max_bytes_per_uid`).
+  - Wraps received FD in `ScopedFd`, calls `GpuShmBuf::createFromDmabuf()` on affine HCAs only, closes FD immediately, inserts into `IovTable::addGpuIov()`.
+- **`Op::kUnregister`:** `{ iovId[16] }` → `{ errNo }`
+  - Removes entry from `IovTable::rmGpuIov()`, calls `gpuShm->waitDrained()` (waiting until all in-flight `GpuShmBufForIO` handles release), invokes `releaseIoBuffer()` (`ibv_dereg_mr()`), reclaims UID quota, and replies `0`.
 
-The I/O submission ring (`hf3fs_iorcreate*`) remains host shared memory regardless of the data iov type.
+### 5.3 PCIe Topology Affinity, Sparse RKeys & Per-HCA Routing
 
-### 5.2 Coherency Model
+- **16-HCA Capacity & Sparse RKeys (`IBDevice.h`, `RDMABuf.{h,cc}`):**
+  - `IBDevice::kMaxDeviceCnt` is raised from `4` to `16` to support 8-GPU/8-NIC and 16-NIC hosts.
+  - `RDMABuf::createFromDmabuf()` registers MRs **only on the GPU's affine HCA(s)** and stores `IBDevice::Ptr` references inside `RDMABuf::Inner` so deregistration remains safe even during shutdown.
+  - `SerdeMethod<RDMARemoteBuf>` serializes only populated slots (`devId >= 0`) instead of breaking at the first `-1`, preserving exact wire compatibility for dense host buffers while supporting sparse GPU rkeys.
+- **Pure-Sysfs PCIe Topology (`PciTopology.{h,cc}`):**
+  - Resolves canonical sysfs paths under `/sys/bus/pci/devices/<bdf>` and `/sys/class/infiniband/<dev>/device` (zero CUDA/NVML dependency).
+  - Ranks HCAs by tier: **`PIX`** (shared PCIe switch) > **`PXB`** (shared root complex) > **`PHB`** (same NUMA node) > **`SYS`** (cross-socket), filtered by `IBConfig::gdr_max_pcie_tier` (default `PHB`), selecting only the best available tier.
+- **Per-HCA Connection Routing (`TransportPool`, `IOWorker`, `IBConnect`, `StorageClientImpl`):**
+  - `UserRequestOptions::preferredIbDevId` flows through `StorageMessenger` → `Client::serdeCtx` → `ClientContext` → `IOWorker` → `TransportPool` (partitioned by `(Address, preferredIbDevId)`) → `Transport` (preserved across retries) → `IBSocket::connect` → `IBQueryRsp::selectDevice` (strictly filtering local HCA to `preferredIbDevId`).
+  - `StorageClientImpl::batchReadWithoutRetry` groups `ReadIO`s by `(NodeId, preferredIbDevId, isDevice)`, keeping host and GPU batches cleanly separated so host reads retain inline transfers and client CPU checksums while GPU reads route 100% over their affine HCA.
 
-GPU GDR buffers are shared between CUDA execution engines and the RDMA NIC, not between CPU threads and the NIC.
+### 5.4 Per-HCA Loopback QP: Batched GDR Flush & Zero-CUDA Sparse Hole Zero-Fill
 
-- A successful CQE from `hf3fs_wait_for_ios()` means the RDMA operation is complete: for reads the GPU memory has been written by the NIC; for writes the GPU memory has been consumed.
-- `iov->base` for a GPU iov is **not** CPU-addressable — CPU `memcpy`, inline payload construction, and checksum calculation are all invalid on the GPU path.
-- `hf3fs_iovsync(iov, direction)` provides a conservative fence: `direction = 0` makes preceding GPU writes visible to the NIC before RDMA; `direction = 1` makes NIC writes visible before dependent GPU work. Both currently map to `cudaDeviceSynchronize()` — correct but coarse and not stream-aware. In many deployments `hf3fs_wait_for_ios()` alone is sufficient for post-read consumption.
+Each `IBDevice` lazily creates an `IBLoopback` (`src/common/net/ib/IBLoopback.{h,cc}`): a self-connected RC QP on the HCA's active port (supporting both IB LID and RoCEv2 GID) integrated into `IBManager::eventLoop()` (zero extra polling threads), with a 64-byte scratch MR and a pre-registered all-zero host MR (`IBConfig::gdr_zero_fill_buf_size`, default `4MB`).
 
-### 5.3 Read Path (Storage → GPU)
+1. **Batched 4-Byte GDR Read Flush (`StorageClientImpl::batchReadWithoutRetry`):**
+   - After a non-inline GPU `BatchReadRsp` arrives, deduplicates unique GPU MRs by `rkey` and issues a single batched 4-byte `IBV_WR_RDMA_READ` per unique MR at its MR base IOVA (`IOBuffer::mrBaseAddr()`, always ≥64 KiB in-bounds even for `<4`-byte subviews) via `IBLoopback::flushBatch()`.
+   - Because PCIe non-posted read requests cannot bypass prior posted writes from the same HCA to the same GPU BAR, completion guarantees all RDMA Writes have landed in GPU HBM before CQEs are written.
+2. **Async Zero-CUDA Sparse Hole Zero-Fill (`IOBuffer::zeroRangeAsync`, `PioV::finishIo`):**
+   - When a sparse read contains holes (and `HF3FS_IOR_FORBID_READ_HOLES` is not set), `PioV::finishIo()` calls `IOBuffer::zeroRangeAsync()`, which issues `IBLoopback::zeroFill()` (`IBV_WR_RDMA_WRITE` from the static zero buffer) followed immediately by a trailing 4-byte `IBLoopback::flushBatch()`—with zero CUDA context and zero device-wide sync in FUSE.
 
-When the application submits a read I/O against a GPU iov, the fuse daemon dispatches it through the GPU data path:
+### 5.5 Hot-Path Efficiency & Storage Protocol Correctness
 
-1. The application prepares the read with `hf3fs_prep_io(...)` and submits it through the host-resident I/O ring.
-2. The fuse daemon wakes up, processes the SQE, and resolves the target UUID through `lookupBufs(uuid)`.
-3. For a GPU iov, the host-shm lookup misses and `gpuShmsById` returns a `GpuShmBufForIO` view over the imported GPU allocation.
-4. The daemon derives a GPU device address through `ptr()` and a GPU-capable `IOBuffer` through `memh()`, which exposes the correct GPU MR and `rkey` state.
-5. `StorageClient::read(...)` and the RDMA batch builder treat that buffer through `RDMABufUnified(Gpu)`, so no host dereference or CPU copy is required.
-6. `ibv_post_send(RDMA READ)` causes the HCA to write file data directly into GPU VRAM over PCIe via `nvidia_peermem`.
-7. After `hf3fs_wait_for_ios()` reports completion, the GPU memory range contains the requested file data.
-
-The critical insight is unchanged: the fuse daemon orchestrates the operation but does not dereference the data. The HCA performs the PCIe transfer into VRAM directly.
-
-### 5.4 Write Path (GPU → Storage)
-
-The write path is symmetric to the read path. The application submits a write against a GPU iov, the fuse daemon resolves it to the same `GpuShmBufForIO` + `RDMABufUnified(Gpu)` abstraction, and issues an `ibv_post_send(RDMA WRITE)`. The HCA reads directly from GPU VRAM and transmits to the storage server with zero CPU-side copies.
-
-The one extra requirement is producer ordering: if the GPU buffer was just written by CUDA kernels, the caller should ensure those writes are visible before submit. In the current API that conservative fence is `hf3fs_iovsync(&iov, 0)`.
-
-### 5.5 StorageClient Changes for Device Buffers
-
-Adding device MRs alone is not enough. The StorageClient path had several implicit host-memory assumptions that had to be removed. The key changes are:
-
-**1. `IOBuffer` wraps `RDMABufUnified` instead of host-only `RDMABuf`.**
-
-```cpp
-class IOBuffer {
-  net::RDMABufUnified rdmabuf_;              // was: net::RDMABuf
-  bool isDeviceMemory() const { return rdmabuf_.isDevice(); }
-};
-```
-
-**2. Inline read/write data is disabled for device buffers** — CPU `memcpy` into/from a device pointer is invalid.
-
-```cpp
-// Inline data only for host buffers
-if (bytes < max_inline_read_bytes && !hasDeviceBuffer) {
-  BITFLAGS_SET(featureFlags, FeatureFlags::SEND_DATA_INLINE);
-}
-```
-
-**3. Client-side CPU checksum is skipped for device buffers** — checksum responsibility stays on the storage server side.
-
-```cpp
-if (options.verifyChecksum() && !readIO->buffer->isDeviceMemory()) {
-  auto checksum = ChecksumInfo::create(type, readIO->data, length);
-  // ... verify ...
-}
-```
-
-These changes preserve the storage protocol while removing accidental CPU touches on device memory.
-
-### 5.6 CUDA IPC and Cross-Process Memory Sharing
-
-The application process allocates GPU memory and must share it with the fuse daemon, which runs as a separate OS process. CUDA IPC provides the mechanism.
-
-**Export (application side).** `cudaIpcGetMemHandle(&handle, devicePtr)` produces a 64-byte opaque handle that encodes enough information for another process on the same machine to map the same GPU allocation.
-
-**Transport.** The IPC handle is hex-encoded (128 hex characters) and embedded in the fuse symlink target URI:
-
-```
-gdr://v1/device/0/size/1073741824/ipc/aabb...ff00
-```
-
-This piggybacks on the existing fuse namespace — no additional control-plane protocol is needed for the primary path.
-
-**Import (fuse daemon side).** When `IovTable::addIov` encounters a `.gdr` key, it parses the URI, extracts the IPC handle bytes, and calls `cudaIpcOpenMemHandle(&importedPtr, cudaHandle, cudaIpcMemLazyEnablePeerAccess)`. The returned `importedPtr` is a valid device pointer in the daemon's CUDA address space, backed by the same physical GPU memory.
-
-**Dual-side MR registration.** Both processes independently call `ibv_reg_mr` on their respective device pointers. This is required because IB memory regions are per-process. The daemon-side MR is the one used for actual storage RDMA operations; exporter-side and opener-side MRs are local registrations owned by those processes.
+- **Zero Coroutine Heap Allocation per GPU SQE:** `GpuShmBufForIO::memh(size_t)` is inline and synchronous (`Result<IOBuffer *>`), dispatched via `std::get_if` in `IoRing::process()`.
+- **Zero-Alloc `IovTable::lookupBufs` & SHM TOCTOU Elimination:** `IoRing::process()` snapshots SQEs and `IoArgs` once with explicit `0 <= sqe.index < entries` bounds validation, and eliminates the per-batch `std::vector<IovLookupRequest>` heap allocation.
+- **Head-Only `SERVER_COMPUTE_CHECKSUM` (`StorageOperator.{h,cc}`, `ReliableForwarding.cc`):**
+  - GPU writes with checksum enabled send `ChecksumInfo{targetType, 0}` + `FeatureFlags::SERVER_COMPUTE_CHECKSUM` (`16`).
+  - `StorageOperator` validates preconditions (`fromClient && target->isHead`, `isWrite()`, `checksum.type != NONE`, `rdmabuf.size() >= length`, not `BYPASS_RDMAXMIT` without inline) *before* acquiring chunk locks or staging RDMA.
+  - Head materializes `CRC32C` over its staged host buffer and **clears `FeatureFlags::SERVER_COMPUTE_CHECKSUM`** before forwarding to Middle/Tail (also cleared in `ReliableForwarding::doForward` as defense-in-depth). Non-Head replicas reject `SERVER_COMPUTE_CHECKSUM` and verify incoming bytes against Head's checksum, eliminating both $N\times$ CPU waste and silent replica divergence.
+- **GPU Read Checksum Skip:** Because GPU read batches are partitioned separately from host batches, `StorageClientImpl` sends `ChecksumType::NONE` for GPU reads rather than making storage servers compute CRC32C values that the client discards.
 
 ---
 
-## 6. Use Cases
+## 6. Usage Examples
 
-### A. KV cache reload (inference serving)
+### A. C API (Registering an External CUDA Buffer / Slab)
 
 ```c
-#include <fcntl.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <unistd.h>
 #include <cuda_runtime.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
 
 #include "hf3fs_usrbio.h"
 
-/*
- * Typical inference serving pattern:
- *   1. At startup, allocate a fixed GPU staging buffer via iovcreate_device.
- *   2. On each request, load the needed KV cache shard from 3FS into the
- *      staging buffer via GDR (storage → RDMA → GPU VRAM), then D2D-copy
- *      into the engine's own managed memory (e.g. paged attention pool).
- *   3. The staging iov is reused across requests — no repeated allocation.
- */
+int run_gdr_example(const char *mount_point, const char *file_path) {
+  struct hf3fs_gdr_caps caps = { .struct_size = sizeof(caps) };
+  int rc = hf3fs_gdr_probe(mount_point, /*cuda_device_id=*/0, &caps);
+  if (rc != 0 || !caps.supported) {
+    return rc != 0 ? rc : -ENOTSUP;
+  }
 
-static const size_t kStagingBytes = 128ULL << 20;  /* 128 MB staging buffer */
+  const size_t kBytes = 128ULL << 20;  // 128 MiB GPU slab
+  void *gpu_buf = NULL;
+  cudaMalloc(&gpu_buf, kBytes);
 
-/* --- startup: one-time iov + ior setup --- */
+  struct hf3fs_iov iov = {0};
+  struct hf3fs_iov_reg_opts opts = {
+      .struct_size = sizeof(opts),
+      .mem_type = HF3FS_MEM_CUDA,
+      .flags = HF3FS_IOV_REG_ALLOW_RELAXED_ORDERING,
+      .mount_point = mount_point,
+      .ptr = gpu_buf,
+      .size = kBytes,
+  };
+  rc = hf3fs_iov_register(&iov, &opts);
+  if (rc != 0) {
+    cudaFree(gpu_buf);
+    return rc;
+  }
 
-struct hf3fs_iov staging_iov;
-hf3fs_iovcreate_device(&staging_iov, "/mnt/3fs", kStagingBytes, 0, /*device_id=*/0);
+  struct hf3fs_ior ior = {0};
+  hf3fs_iorcreate4(&ior, mount_point, 64, /*for_read=*/true, 0, 0, -1, 0);
 
-struct hf3fs_ior ior;
-hf3fs_iorcreate4(&ior, "/mnt/3fs", 64, true, 32, 5000, /*host numa=*/0, 0);
-
-/* --- per-request: load a KV cache shard and D2D into engine memory --- */
-
-void reload_kv_cache(int layer, void *engine_kv_ptr, size_t shard_bytes) {
-  /* Open the persisted KV cache shard for this layer. */
-  char path[256];
-  snprintf(path, sizeof(path), "/mnt/3fs/kv_cache/layer_%d.bin", layer);
-  int fd = open(path, O_RDONLY);
+  int fd = open(file_path, O_RDONLY);
   hf3fs_reg_fd(fd, 0);
 
-  /* GDR read: storage → RDMA → GPU staging buffer (zero host bounce). */
-  hf3fs_prep_io(&ior, &staging_iov, /*is_read=*/true,
-                staging_iov.base, fd, /*file_off=*/0, shard_bytes, NULL);
+  // Storage -> Affine HCA -> GPU HBM (zero host copies)
+  hf3fs_prep_io(&ior, &iov, /*read=*/true, iov.base, fd, /*off=*/0, kBytes, NULL);
   hf3fs_submit_ios(&ior);
 
   struct hf3fs_cqe cqe;
   hf3fs_wait_for_ios(&ior, &cqe, 1, 1, NULL);
-
-  /* D2D copy: staging buffer → engine's paged attention KV pool.
-   * Stays entirely on-device — no CPU or PCIe hop. */
-  cudaMemcpy(engine_kv_ptr, staging_iov.base, shard_bytes, cudaMemcpyDeviceToDevice);
+  // Data is already flushed to GPU HBM; launch CUDA kernels directly.
 
   hf3fs_dereg_fd(fd);
   close(fd);
-  /* staging_iov stays alive for the next request. */
+  hf3fs_iordestroy(&ior);
+  hf3fs_iov_unregister(&iov);  // Synchronous drain + ibv_dereg_mr barrier
+  cudaFree(gpu_buf);           // Safe immediately after unregister returns 0
+  return 0;
 }
-
-/* --- shutdown --- */
-
-hf3fs_iordestroy(&ior);
-hf3fs_iovdestroy(&staging_iov);  /* frees the staging cudaMalloc */
 ```
 
-### B. PyTorch integration (wrap an existing tensor)
+### B. Python / PyTorch Integration
 
-```c
-/* PyTorch allocated this GPU memory. Requires HF3FS_GDR_ENABLED build. */
-void *tensor_ptr = /* t.data_ptr() */;
-size_t tensor_size = /* t.nbytes() */;
-uint8_t tensor_uuid[16] = { /* caller-generated UUID bytes */ };
+```python
+import os
+import torch
+from hf3fs_fuse import io as h3fio
 
-struct hf3fs_iov iov;
-hf3fs_iovwrap_device(&iov,
-                     tensor_ptr,
-                     tensor_uuid,
-                     "/mnt/3fs",
-                     tensor_size,
-                     0,
-                     /*device_id=*/0);
+mount = "/mnt/3fs"
+caps = h3fio.gdr_probe(mount, device_id=0)
+assert caps["supported"], f"GDR unavailable: {caps}"
 
-int fd = open("/mnt/3fs/data/batch.bin", O_RDONLY);
-hf3fs_reg_fd(fd, 0);
+# Works with standard cudaMalloc, PyTorch CUDACachingAllocator slabs, and expandable_segments (VMM)
+tensor = torch.empty((1024, 1024, 32), dtype=torch.float32, device="cuda:0")
 
-struct hf3fs_ior ior;
-hf3fs_iorcreate4(&ior, "/mnt/3fs", 1, true, 0, 5000, /*host numa=*/0, 0);
+fd = os.open(f"{mount}/checkpoints/weights.bin", os.O_RDONLY)
+h3fio.register_fd(fd)
+ior = h3fio.make_ioring(mount, entries=64, for_read=True)
 
-hf3fs_prep_io(&ior, &iov, true, tensor_ptr, fd, 0, tensor_size, NULL);
-hf3fs_submit_ios(&ior);
+with h3fio.make_gpu_iovec(tensor, mount, flags=h3fio.IOV_REG_ALLOW_RELAXED_ORDERING) as iov:
+    ior.prepare(iov[:], True, fd, 0)
+    cqes = ior.submit().wait(min_results=1)
+    assert cqes[0].result == tensor.nbytes
+    # Immediately consume tensor in PyTorch — no device-wide sync required
+    checksum = tensor.sum().item()
 
-struct hf3fs_cqe cqe;
-hf3fs_wait_for_ios(&ior, &cqe, 1, 1, NULL);
-
-/* Optional conservative fence before the next dependent CUDA kernel. */
-hf3fs_iovsync(&iov, 1);
-
-hf3fs_iordestroy(&ior);
-hf3fs_iovdestroy(&iov);  /* Releases 3FS metadata/MRs only; PyTorch still owns tensor_ptr. */
-hf3fs_dereg_fd(fd);
-close(fd);
+h3fio.deregister_fd(fd)
+os.close(fd)
 ```
 
-### C. Cross-process GPU sharing
-
-```c
-/* Process A: allocate and publish GPU memory. */
-static const size_t kBytes = 1ULL << 30;
-struct hf3fs_iov iov_a;
-hf3fs_iovcreate_device(&iov_a, "/mnt/3fs", kBytes, 0, /*device_id=*/0);
-
-uint8_t shared_id[16];
-memcpy(shared_id, iov_a.id, sizeof(shared_id));
-/* Pass shared_id to Process B via any control channel. */
-
-/* Process B: open the same published GPU buffer (requires HF3FS_GDR_ENABLED). */
-struct hf3fs_iov iov_b;
-hf3fs_iovopen_device(&iov_b, shared_id, "/mnt/3fs", kBytes, 0, /*device_id=*/0);
-
-/* Process B now has its own CUDA IPC import of the same underlying VRAM. */
-
-hf3fs_iovdestroy(&iov_b);  /* closes Process B's imported mapping */
-hf3fs_iovdestroy(&iov_a);  /* Process A must destroy last, because it owns the VRAM */
-```
-
-This cross-process case assumes both processes resolve GPU device 0 the same way. In containerized setups, device ordinal remapping must be consistent between the application and the fuse daemon.
+For writes from a PyTorch stream, call `stream.synchronize()` (only on the producer stream) before `ior.prepare(...)` / `ior.submit()`.
 
 ---
 
-## 7. Alternative Considerations & Known Limitations
+## 7. Alternatives Considered & Known Constraints
 
-1. **`nvidia_peermem` chosen over `dmabuf`.** `dmabuf` (`ibv_reg_dmabuf_mr` + CUDA VMM) requires VMM-based allocation, fd passing, kernel 5.12+, and RDMA-core ≥ 34. `nvidia_peermem` works with standard `cudaMalloc` and existing stacks. Note that `nvidia_peermem` is a runtime dependency — `hf3fs_gdr_available()` is a coarse capability check, not a per-buffer guarantee; actual MR registration failures surface during `ibv_reg_mr`. `dmabuf` may be revisited for vendor-neutral GPU support (AMD ROCm, Intel Level Zero).
-2. **Explicit `_device` API with soft-fail fallback.** Separate `_device` entry points (instead of overloading `numa`) keep the API type-safe and unambiguous. `iovcreate_device` soft-fails to host allocation when GDR is unavailable, so applications need no per-call capability checks. Cross-process support is included from v1 because the fuse daemon is always a separate process in production.
-3. **Cross-process lifetime is best-effort.** There is no distributed refcount or lease mechanism — exporter teardown must be coordinated by the caller. GPU namespace entries and importer-side state do not yet have the same orphan-cleanup coverage as host shm paths.
-4. **Synchronization is conservative, not stream-aware.** `hf3fs_iovsync()` maps to device-wide `cudaDeviceSynchronize()` and does not integrate with CUDA events or streams. GPU `block_size` partitioning is also incomplete — the current path uses whole-buffer granularity.
-5. **GPU↔NIC affinity uses sysfs-based topology.** PCIe BDF and NUMA node scoring covers common multi-GPU/multi-NIC topologies. Future refinement: integrate NVML `nvmlDeviceGetTopologyCommonAncestor` for finer-grained PCIe switch distance.
+1. **Why DMA-BUF (`ibv_reg_dmabuf_mr`) replaced CUDA IPC + `nvidia_peermem`:**
+   - The initial v1 draft proposed `cudaIpcOpenMemHandle` + `nvidia_peermem` + FUSE `.gdr` symlinks. In dual-container production deployments, `nvidia_p2p_get_pages()` rejects cross-process IPC pointers with `EFAULT`, `cudaIpcOpenMemHandle` fails with `cudaErrorAlreadyMapped` on multiple sub-allocations in the same PyTorch allocator slab, CUDA VMM (`expandable_segments:True`) is unsupported, `CUDA_VISIBLE_DEVICES` breaks ordinal matching, and `hf3fs_fuse_main` must mount all GPUs and pin 2.4–4.8 GB HBM in persistent CUDA primary contexts.
+   - Linux DMA-BUF + `SCM_RIGHTS` solves all of these simultaneously with a kernel-native abstraction that works across container namespaces and keeps `Container F` completely CUDA-free.
+2. **Why `ibv_import_device` / `ibv_import_pd` / `ibv_import_mr` was not chosen as the primary path:**
+   - While `rdma-core` import/export allows `Container T` to call `ibv_reg_mr` on an imported PD, `Container F`'s `IBSocket` QPs share `IBDevice::pd_`; handing `Container F`'s `uverbs cmd_fd` and shared `pd->handle` to `Container T` breaks multi-tenant isolation and introduces split MR-destruction ownership (`ibv_unimport_mr` does not destroy kernel objects).
+3. **Host Driver Prerequisite (`nvidia-open`):**
+   - Linux `dma_buf_export` is `EXPORT_SYMBOL_GPL`, so DMA-BUF export requires NVIDIA Open Kernel Modules (`nvidia-open` R515+/R550+) and Linux ≥ 5.12 + `rdma-core` ≥ 34.
+4. **64 KiB Alignment & Allocation Bounds:**
+   - `CudaDriverLoader` automatically outward-aligns arbitrary views to 64 KiB; the aligned range must lie inside the underlying CUDA allocation reported by `cuMemGetAddressRange()`. Managed/Unified memory (`cudaMallocManaged`) is explicitly rejected (`-EINVAL`).
+5. **High-Frequency Registration Guidance:**
+   - `ibv_reg_dmabuf_mr` is a control-plane operation. Applications performing high-IOPS transfers should register long-lived GPU staging slabs or allocator pools once and slice them via `hf3fs_prep_io()` offsets rather than registering/unregistering per I/O.
