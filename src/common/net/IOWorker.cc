@@ -57,28 +57,28 @@ Result<TransportPtr> IOWorker::addIBSocket(std::unique_ptr<IBSocket> sock) {
   return Result<TransportPtr>(std::move(transport));
 }
 
-void IOWorker::sendAsync(Address addr, WriteList list) {
-  auto transport = getTransport(addr);
+void IOWorker::sendAsync(Address addr, WriteList list, int8_t preferredIbDevId /* = -1 */) {
+  auto transport = getTransport(addr, preferredIbDevId);
   auto failList = transport->send(std::move(list));
   if (failList.has_value()) {
     remove(transport);
     if (!failList.value().empty()) {
-      retryAsync(addr, std::move(failList.value()));
+      retryAsync(addr, std::move(failList.value()), preferredIbDevId);
     }
   }
 }
 
-void IOWorker::retryAsync(Address addr, WriteList list) {
+void IOWorker::retryAsync(Address addr, WriteList list, int8_t preferredIbDevId /* = -1 */) {
   auto flags = flags_ += kCountInc;
   if (flags & kStopFlag) {
     flags_ -= kCountInc;
   } else {
-    waitAndRetry(addr, std::move(list)).scheduleOn(&connExecutor_).start();
+    waitAndRetry(addr, std::move(list), preferredIbDevId).scheduleOn(&connExecutor_).start();
   }
 }
 
-TransportPtr IOWorker::getTransport(Address addr) {
-  auto [transport, doConnect] = pool_.get(addr, *this);
+TransportPtr IOWorker::getTransport(Address addr, int8_t preferredIbDevId /* = -1 */) {
+  auto [transport, doConnect] = pool_.get(addr, *this, preferredIbDevId);
   if (doConnect) {
     // connect asynchronous.
     auto flags = flags_ += kCountInc;
@@ -96,6 +96,7 @@ CoTryTask<void> IOWorker::startConnect(TransportPtr transport, Address addr) {
   auto guard = folly::makeGuard([transport] { transport->invalidate(false); });
 
   if (transport->isRDMA()) {
+    XLOGF(DBG, "startConnect RDMA addr {}, preferredIbDevId {}", addr, transport->preferredIbDevId());
     auto guard = co_await connectConcurrencyLimiter_.lock(addr);
     CO_RETURN_AND_LOG_ON_ERROR(co_await transport->connect(addr, config_.rdma_connect_timeout()));
   } else {
@@ -108,10 +109,10 @@ CoTryTask<void> IOWorker::startConnect(TransportPtr transport, Address addr) {
   co_return Void{};
 }
 
-CoTryTask<void> IOWorker::waitAndRetry(Address addr, WriteList list) {
+CoTryTask<void> IOWorker::waitAndRetry(Address addr, WriteList list, int8_t preferredIbDevId /* = -1 */) {
   auto flagsGuard = folly::makeGuard([this] { flags_ -= kCountInc; });
   co_await folly::coro::sleep(config_.wait_to_retry_send().asMs());
-  sendAsync(addr, std::move(list));
+  sendAsync(addr, std::move(list), preferredIbDevId);
   co_return Void{};
 }
 

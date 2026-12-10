@@ -76,6 +76,8 @@ class IBConfig : public ConfigBase<IBConfig> {
   // CONFIG_ITEM(default_gid_index, uint8_t(0));      // for RoCE
   CONFIG_ITEM(default_traffic_class, uint8_t(0));  // for RoCE
   CONFIG_ITEM(prefer_ibdevice, true);              // prefer use ibdevice instead of RoCE device.
+  CONFIG_ITEM(gdr_max_pcie_tier, std::string("PHB"));
+  CONFIG_ITEM(gdr_allow_relaxed_ordering, true);
 };
 
 class IBPort;
@@ -116,10 +118,10 @@ class IBDevice : public std::enable_shared_from_this<IBDevice> {
     }
   };
 
-  static constexpr size_t kMaxDeviceCnt = 4;
+  static constexpr size_t kMaxDeviceCnt = 16;
   static const std::vector<IBDevice::Ptr> &all();
   static IBDevice::Ptr get(uint8_t devId) {
-    if (all().size() < devId) {
+    if (all().size() <= devId) {
       return nullptr;
     }
     return all().at(devId);
@@ -134,6 +136,7 @@ class IBDevice : public std::enable_shared_from_this<IBDevice> {
   Result<IBPort> openPort(size_t portNum) const;
 
   ibv_mr *regMemory(void *addr, size_t length, int access) const;
+  ibv_mr *regDmabufMemory(uint64_t offset, size_t length, uint64_t iova, int fd, int access) const;
   int deregMemory(ibv_mr *mr) const;
 
  private:

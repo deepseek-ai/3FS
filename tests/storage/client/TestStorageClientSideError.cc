@@ -2,6 +2,8 @@
 #include <folly/experimental/coro/BlockingWait.h>
 #include <folly/logging/xlog.h>
 #include <limits>
+#include <span>
+#include <vector>
 
 #include "client/mgmtd/ICommonMgmtdClient.h"
 #include "client/storage/StorageClient.h"
@@ -113,15 +115,9 @@ TEST_F(TestStorageClientSideError, ZeroHostIOBufferRange) {
   ASSERT_OK(ioBuffer.zeroRange(data.size(), 0));
   ASSERT_ERROR(ioBuffer.zeroRange(63, 2), StorageClientCode::kInvalidArg);
   ASSERT_ERROR(ioBuffer.zeroRange(std::numeric_limits<size_t>::max(), 0), StorageClientCode::kInvalidArg);
-}
 
-TEST_F(TestStorageClientSideError, InvalidGpuRegistrationNeverReturnsHostBuffer) {
-  auto registered = storageClient_->registerGpuIOBuffer(reinterpret_cast<uint8_t *>(0x1000), 4096);
-  ASSERT_FALSE(registered);
-
-  std::array<uint8_t, 64> host{};
-  registered = storageClient_->registerGpuIOBuffer(host.data(), host.size());
-  ASSERT_FALSE(registered);
+  IOBuffer invalidBuf{net::RDMABuf{}};
+  ASSERT_ERROR(invalidBuf.zeroRange(0, 0), StorageClientCode::kInvalidArg);
 }
 
 TEST_F(TestStorageClientSideError, GetReplicationChainError) {

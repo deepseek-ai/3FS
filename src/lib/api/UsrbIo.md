@@ -82,7 +82,7 @@ int hf3fs_iovcreate(struct hf3fs_iov *iov,
 - **hf3fs_mount_point**: Mount point for 3FS. This parameter is used to distinguish 3FS clusters, enabling a single machine to mount multiple 3FS instances.
 - **size**: Shared memory size for this Iov.
 - **block_size**: If not `0`, this function will allocate multiple shared memory blocks, each sized no larger than `block_size`. `0` for allocate a single large shared memory. All IOs on this Iov should not span across the block margin. This parameter is for optimization on IB register time.
-- **numa**: Numa ID for Iov shared memory. `-1` for no NUMA binding. For device memory, use `hf3fs_iovcreate_device()`.
+- **numa**: Numa ID for Iov shared memory. `-1` for no NUMA binding. For CUDA device memory (GPU Direct RDMA), use `hf3fs_iov_register()`.
 
 #### Return Value
 - If success, return 0.
@@ -273,3 +273,18 @@ int main() {
     return 0;
 }
 ```
+
+## GPU Direct RDMA (GDR)
+
+USRBIO unconditionally exposes DMA-BUF based GPU Direct RDMA functions with zero CUDA link-time dependencies (`libcuda.so.1` is loaded dynamically at runtime via `dlopen`):
+
+- `hf3fs_gdr_probe(mount_point, cuda_device_id, &caps)`: probes end-to-end DMA-BUF GDR capability without creating a CUDA context.
+- `hf3fs_iov_register(&iov, &opts)`: registers externally owned CUDA device memory (`cudaMalloc`, CUDA VMM / PyTorch `expandable_segments`, or sub-allocations) via Linux `dma-buf` FD over UDS. Rejects CUDA Managed Memory with `-EINVAL` and never falls back to host memory.
+- `hf3fs_iov_unregister(&iov)`: removes the IOV from FUSE and synchronously waits for all in-flight I/Os to drain and `ibv_dereg_mr()` to complete before returning `0`, after which the caller may safely `cudaFree()`. (`hf3fs_iovdestroy()` also transparently unregisters CUDA device IOVs.)
+- `hf3fs_iov_mem_type(&iov)`: returns `HF3FS_MEM_CUDA` for registered CUDA device IOVs or `HF3FS_MEM_HOST` otherwise.
+
+Synchronization contract:
+- **Reads**: GPU HBM visibility is guaranteed by the time `hf3fs_wait_for_ios()` returns the CQE (no extra GPU sync needed): the storage server issues a 1-byte RDMA READ on the same RC QP after its RDMA WRITEs. Reads into a CUDA IOV that hit an interior sparse-file hole fail with an error instead of being zero-filled.
+- **Writes**: callers must synchronize their producer CUDA stream (`cudaStreamSynchronize` / `cudaEventSynchronize`) before `hf3fs_prep_io()` / `hf3fs_submit_ios()`.
+
+See [docs/gdr-integration.md](../../../docs/gdr-integration.md) for architecture details, deployment requirements, and Python/PyTorch usage.

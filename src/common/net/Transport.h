@@ -22,20 +22,24 @@ class IOWorker;
 class Transport : public EventLoop::EventHandler, public hf3fs::enable_shared_from_this<Transport> {
  protected:
   // not allowed to construct transport directly. use create instead.
-  explicit Transport(std::unique_ptr<Socket> socket, IOWorker &io_worker, Address serverAddr);
+  explicit Transport(std::unique_ptr<Socket> socket,
+                     IOWorker &io_worker,
+                     Address serverAddr,
+                     int8_t preferredIbDevId = -1);
 
  public:
   ~Transport() override;
 
   // create a transport from a socket with ownership.
   static std::shared_ptr<Transport> create(std::unique_ptr<Socket> socket, IOWorker &io_worker, Address::Type addrType);
-  static std::shared_ptr<Transport> create(Address addr, IOWorker &io_worker);
+  static std::shared_ptr<Transport> create(Address addr, IOWorker &io_worker, int8_t preferredIbDevId = -1);
 
   // connect.
   CoTryTask<void> connect(Address addr, Duration timeout);
 
   // return the address of the server.
   Address serverAddr() const { return serverAddr_; }
+  int8_t preferredIbDevId() const { return preferredIbDevId_; }
 
   // return IP of peer.
   folly::IPAddressV4 peerIP() const { return socket_->peerIP(); }
@@ -108,6 +112,8 @@ class Transport : public EventLoop::EventHandler, public hf3fs::enable_shared_fr
   std::weak_ptr<folly::Executor::KeepAlive<>> connExecutor_;
   // address of the remote server.
   Address serverAddr_;
+  // optional PCIe-affine local IB device id (-1 for default selection).
+  int8_t preferredIbDevId_ = -1;
 
   // protect the read and write for RDMA connection.
   std::mutex mutex_;

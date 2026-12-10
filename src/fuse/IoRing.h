@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <semaphore.h>
 
-#include "IovTypes.h"
+#include "IovTable.h"
 #include "UserConfig.h"
 #include "client/storage/StorageClient.h"
 #include "common/utils/AtomicSharedPtrTable.h"
@@ -13,7 +13,6 @@
 #include "lib/common/Shm.h"
 
 namespace hf3fs::fuse {
-
 struct RcInode;
 struct IoArgs {
   uint8_t bufId[16];
@@ -61,9 +60,15 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
   static int ioRingEntries(size_t bufSize) {
     auto n = ringMarkerSize();
     // n * 4 for sqe/cqe head/tail markers
-    return (int)std::min((size_t)std::numeric_limits<int>::max(),
-                         (bufSize - 4096 - n * 4 - sizeof(sem_t)) / (sizeof(IoArgs) + sizeof(IoCqe) + sizeof(IoSqe))) -
-           1;
+    auto headerSize = 4096 + static_cast<size_t>(n) * 4 + sizeof(sem_t);
+    if (bufSize < headerSize) {
+      return 0;
+    }
+    auto totalSlots = (bufSize - headerSize) / (sizeof(IoArgs) + sizeof(IoCqe) + sizeof(IoSqe));
+    if (totalSlots == 0) {
+      return 0;
+    }
+    return (int)std::min((size_t)std::numeric_limits<int>::max(), totalSlots) - 1;
   }
   static size_t bytesRequired(int entries) {
     auto n = ringMarkerSize();
@@ -128,8 +133,9 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
       storage::client::StorageClient &storageClient,
       const storage::client::IoOptions &storageIo,
       UserConfig &userConfig,
-      std::function<void(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int)> &&lookupFiles,
-      std::function<void(std::vector<Result<IoBufForIO>> &, const IoArgs *, const IoSqe *, int)> &&lookupBufs);
+      std::function<void(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int, int)>
+          &&lookupFiles,
+      std::function<void(std::vector<Result<IoBufForIO>> &, const IoArgs *, const IoSqe *, int, int)> &&lookupBufs);
 
  public:
   bool addSqe(int idx, const void *userdata) {

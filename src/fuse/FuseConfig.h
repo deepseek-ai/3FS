@@ -76,6 +76,16 @@ struct FuseConfig : public ConfigBase<FuseConfig> {
     CONFIG_ITEM(write_buf_size, 1_MB);
   });
 
+  CONFIG_SECT(gdr, {
+    CONFIG_ITEM(enable, true);
+    CONFIG_ITEM(sock_path, std::string{});
+    CONFIG_ITEM(sock_mode, uint32_t{0666});
+    CONFIG_ITEM(max_iovs_per_uid, 1024u);
+    CONFIG_ITEM(max_bytes_per_uid, 64_GB);
+    CONFIG_ITEM(max_reg_bytes, 16_GB);
+    CONFIG_ITEM(allow_relaxed_ordering, true);
+  });
+
   CONFIG_HOT_UPDATED_ITEM(flush_on_stat, true);
   CONFIG_HOT_UPDATED_ITEM(sync_on_stat, true);
   CONFIG_HOT_UPDATED_ITEM(dryrun_bench_mode, false);

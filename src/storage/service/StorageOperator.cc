@@ -57,6 +57,30 @@ monitor::OperationRecorder syncDoneRecorder{"storage.sync_done"};
 monitor::OperationRecorder storageReqRemoveChunksRecorder{"storage.req_remove_chunks"};
 monitor::OperationRecorder storageRemoveRangeRecorder{"storage.remove_range"};
 
+Result<Void> validateServerComputedChecksum(const UpdateIO &updateIO,
+                                            const UpdateOptions &updateOptions,
+                                            uint32_t featureFlags,
+                                            bool isHead) {
+  if (!BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM)) {
+    return Void{};
+  }
+  if (!updateOptions.fromClient || !isHead) {
+    return makeError(StatusCode::kInvalidArg,
+                     "server-computed checksum is only allowed for client writes on chain head");
+  }
+  if (!updateIO.isWrite()) {
+    return makeError(StatusCode::kInvalidArg, "server-computed checksum is only valid for WRITE updates");
+  }
+  if (updateIO.checksum.type == ChecksumType::NONE) {
+    return makeError(StatusCode::kInvalidArg, "server-computed checksum requires a non-NONE target checksum type");
+  }
+  if (BITFLAGS_CONTAIN(featureFlags, FeatureFlags::BYPASS_RDMAXMIT) &&
+      !BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SEND_DATA_INLINE)) {
+    return makeError(StatusCode::kInvalidArg, "cannot compute a server checksum when RDMA transfer is bypassed");
+  }
+  return Void{};
+}
+
 Result<Void> materializeServerComputedChecksum(UpdateIO &updateIO, uint32_t featureFlags, const uint8_t *data) {
   if (!BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM)) {
     return Void{};
@@ -221,25 +245,62 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(ServiceRequestContext &reques
     }
 
     auto ibdevTagSet = monitor::instanceTagSet(ibSocket->device()->name());
-    auto waitSemRecordGuard = storageWaitSemRecorder.record(ibdevTagSet);
-    SemaphoreGuard guard(rdmaSemaphoreIter->second);
-    co_await guard.coWait();
-    waitSemRecordGuard.report(true);
+    Result<Void> postResult = Void{};
+    {
+      auto waitSemRecordGuard = storageWaitSemRecorder.record(ibdevTagSet);
+      SemaphoreGuard guard(rdmaSemaphoreIter->second);
+      co_await guard.coWait();
+      waitSemRecordGuard.report(true);
 
-    if (ctx.packet().controlRDMA() && RDMATransmissionReqTimeout != 0_ms && !applyTransmissionBeforeGettingSemaphore) {
-      co_await writeBatch.applyTransmission(RDMATransmissionReqTimeout);
+      if (ctx.packet().controlRDMA() && RDMATransmissionReqTimeout != 0_ms && !applyTransmissionBeforeGettingSemaphore) {
+        co_await writeBatch.applyTransmission(RDMATransmissionReqTimeout);
+      }
+
+      auto waitPostRecordGuard = storageWaitPostRecorder.record(ibdevTagSet);
+      postResult = FAULT_INJECTION_POINT(requestCtx.debugFlags.injectServerError(),
+                                         makeError(RPCCode::kRDMAPostFailed),
+                                         (co_await writeBatch.post()));
+      if (UNLIKELY(!postResult)) {
+        for (AioReadJobIterator it(&batch); it; it++) {
+          it->result().lengthInfo = makeError(std::move(postResult.error()));
+        }
+      } else {
+        waitPostRecordGuard.succ();
+      }
     }
 
-    auto waitPostRecordGuard = storageWaitPostRecorder.record(ibdevTagSet);
-    auto postResult = FAULT_INJECTION_POINT(requestCtx.debugFlags.injectServerError(),
-                                            makeError(RPCCode::kRDMAPostFailed),
-                                            (co_await writeBatch.post()));
-    if (UNLIKELY(!postResult)) {
-      for (AioReadJobIterator it(&batch); it; it++) {
-        it->result().lengthInfo = makeError(std::move(postResult.error()));
+    if (postResult && BITFLAGS_CONTAIN(req.featureFlags, FeatureFlags::GDR_READ_FLUSH)) {
+      // GPU destination buffers: issue a 1-byte RDMA READ per client MR on the same QP after the WRITEs completed.
+      // The READ is a non-posted PCIe request at the client HCA that cannot pass the earlier posted writes into
+      // the GPU BAR, so the data is visible in HBM before BatchReadRsp is sent.
+      auto flushBatch = ctx.readTransmission();
+      std::vector<const net::RDMARemoteBuf *> flushed;
+      Result<Void> flushResult = Void{};
+      for (AioReadJobIterator it(&batch); it && flushResult; it++) {
+        const auto &remote = it->readIO().rdmabuf;
+        if (!it->result().lengthInfo || *it->result().lengthInfo == 0 ||
+            std::any_of(flushed.begin(), flushed.end(), [&](auto *buf) { return buf->rkeys() == remote.rkeys(); })) {
+          continue;
+        }
+        flushed.push_back(&remote);
+        flushResult = flushBatch.add(remote.first(1), it->state().localbuf.first(1));
       }
-    } else {
-      waitPostRecordGuard.succ();
+      if (flushResult && !flushed.empty()) {
+        auto readSemIter = concurrentRdmaReadSemaphore_.find(ibSocket->device()->id());
+        if (UNLIKELY(readSemIter == concurrentRdmaReadSemaphore_.end())) {
+          flushResult = makeError(RPCCode::kIBDeviceNotFound, "Cannot find RDMA read semaphore for GDR flush");
+        } else {
+          SemaphoreGuard readGuard(readSemIter->second);
+          co_await readGuard.coWait();
+          flushResult = co_await flushBatch.post();
+        }
+      }
+      if (UNLIKELY(!flushResult)) {
+        XLOGF(ERR, "GDR read flush failed: {}", flushResult.error());
+        for (AioReadJobIterator it(&batch); it; it++) {
+          it->result().lengthInfo = makeError(flushResult.error());
+        }
+      }
     }
   }
   waitAioAndPostRecordGuard.report(true);
@@ -367,6 +428,12 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     XLOG(ERR, msg);
     co_return makeError(StatusCode::kInvalidArg, std::move(msg));
   }
+  if (auto checksumValid =
+          validateServerComputedChecksum(req.payload, req.options, req.featureFlags, target->isHead);
+      UNLIKELY(!checksumValid)) {
+    XLOGF(ERR, "Invalid server-computed checksum request {}: {}", req, checksumValid.error());
+    co_return makeError(std::move(checksumValid.error()));
+  }
 
   XLOGF(DBG1, "Start the replication process, target: {}, tag: {}, req: {}", target->targetId, req.tag, req);
 
@@ -398,6 +465,16 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     co_return makeError(std::move(targetResult.error()));
   }
   target = std::move(*targetResult);
+
+  if (auto checksumValid =
+          validateServerComputedChecksum(req.payload, req.options, req.featureFlags, target->isHead);
+      UNLIKELY(!checksumValid)) {
+    XLOGF(ERR,
+          "Invalid server-computed checksum request after target refresh {}: {}",
+          req,
+          checksumValid.error());
+    co_return makeError(std::move(checksumValid.error()));
+  }
 
   ChunkEngineUpdateJob chunkEngineJob{};
 
@@ -454,6 +531,10 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
   XLOGF(DBG1, "Updated local chunk, target: {}, tag: {}, result: {}", target->targetId, req.tag, updateResult);
 
   // 4. forward to successor.
+  // Head has materialized req.payload.checksum; clear SERVER_COMPUTE_CHECKSUM so
+  // successors verify the checksum instead of recomputing over forwarded data.
+  BITFLAGS_CLEAR(req.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
+
   CommitIO commitIO;
   commitIO.key = req.payload.key;
   commitIO.commitVer = updateResult.updateVer;
@@ -542,6 +623,25 @@ CoTask<IOResult> StorageOperator::doUpdate(ServiceRequestContext &requestCtx,
                                            ChunkEngineUpdateJob &chunkEngineJob,
                                            bool allowToAllocate) {
   auto recordGuard = storageDoUpdateRecorder.record();
+
+  if (auto checksumValid = validateServerComputedChecksum(updateIO, updateOptions, featureFlags, /*isHead=*/true);
+      UNLIKELY(!checksumValid)) {
+    XLOGF(ERR, "Invalid server-computed checksum in doUpdate {}: {}", updateIO, checksumValid.error());
+    co_return makeError(std::move(checksumValid.error()));
+  }
+
+  if (!BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SEND_DATA_INLINE) && updateIO.isWrite()) {
+    if (UNLIKELY(!updateIO.rdmabuf.valid() || updateIO.rdmabuf.size() < updateIO.length)) {
+      auto msg = fmt::format("invalid write rdma buffer: valid={}, bufSize={}, length={}, io={}",
+                             updateIO.rdmabuf.valid(),
+                             updateIO.rdmabuf.size(),
+                             updateIO.length,
+                             updateIO);
+      XLOG(ERR, msg);
+      co_return makeError(StatusCode::kInvalidArg, std::move(msg));
+    }
+  }
+
   UpdateJob job(requestCtx, updateIO, updateOptions, chunkEngineJob, target, allowToAllocate);
 
   if (BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SEND_DATA_INLINE)) {
@@ -607,12 +707,6 @@ CoTask<IOResult> StorageOperator::doUpdate(ServiceRequestContext &requestCtx,
         waitPostRecordGuard.report(true);
       }
     }
-  }
-
-  if (BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM) &&
-      BITFLAGS_CONTAIN(featureFlags, FeatureFlags::BYPASS_RDMAXMIT) &&
-      !BITFLAGS_CONTAIN(featureFlags, FeatureFlags::SEND_DATA_INLINE)) {
-    co_return makeError(StatusCode::kInvalidArg, "cannot compute a server checksum when RDMA transfer is bypassed");
   }
 
   auto checksumResult = materializeServerComputedChecksum(updateIO, featureFlags, job.state().data);

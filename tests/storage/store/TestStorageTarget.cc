@@ -18,45 +18,201 @@ namespace hf3fs::storage {
 namespace {
 
 TEST(ServerComputedChecksum, ValidatesProtocolBeforeStorageUpdate) {
-  uint32_t featureFlags = 0;
-  BITFLAGS_SET(featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
+  uint32_t serverChecksumFlag = 0;
+  BITFLAGS_SET(serverChecksumFlag, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
 
-  UpdateIO update;
-  update.updateType = UpdateType::REMOVE;
-  update.checksum.type = ChecksumType::CRC32C;
-  ASSERT_ERROR(materializeServerComputedChecksum(update, featureFlags, nullptr), StatusCode::kInvalidArg);
+  UpdateIO validWrite;
+  validWrite.updateType = UpdateType::WRITE;
+  validWrite.length = 8;
+  validWrite.checksum = ChecksumInfo{ChecksumType::CRC32C, 0};
 
-  update.updateType = UpdateType::WRITE;
-  update.length = 1;
-  update.checksum.type = ChecksumType::NONE;
-  ASSERT_ERROR(materializeServerComputedChecksum(update, featureFlags, nullptr), StatusCode::kInvalidArg);
+  UpdateOptions clientOpts;
+  clientOpts.fromClient = true;
 
-  update.checksum.type = ChecksumType::CRC32C;
-  ASSERT_ERROR(materializeServerComputedChecksum(update, featureFlags, nullptr), StatusCode::kInvalidArg);
+  // Without SERVER_COMPUTE_CHECKSUM flag, validation is always a no-op.
+  {
+    UpdateIO nonWrite = validWrite;
+    nonWrite.updateType = UpdateType::REMOVE;
+    nonWrite.checksum.type = ChecksumType::NONE;
+    UpdateOptions forwardedOpts;
+    forwardedOpts.fromClient = false;
+    ASSERT_OK(validateServerComputedChecksum(nonWrite, forwardedOpts, 0, /*isHead=*/false));
+  }
+
+  // Valid client WRITE on chain head.
+  ASSERT_OK(validateServerComputedChecksum(validWrite, clientOpts, serverChecksumFlag, /*isHead=*/true));
+
+  // BYPASS_RDMAXMIT combined with SEND_DATA_INLINE still delivers staged inline data on head.
+  {
+    uint32_t inlineBypassFlags = serverChecksumFlag;
+    BITFLAGS_SET(inlineBypassFlags, FeatureFlags::BYPASS_RDMAXMIT);
+    BITFLAGS_SET(inlineBypassFlags, FeatureFlags::SEND_DATA_INLINE);
+    ASSERT_OK(validateServerComputedChecksum(validWrite, clientOpts, inlineBypassFlags, /*isHead=*/true));
+  }
+
+  // Rejects !fromClient on head and non-head.
+  {
+    UpdateOptions forwardedOpts;
+    forwardedOpts.fromClient = false;
+    ASSERT_ERROR(validateServerComputedChecksum(validWrite, forwardedOpts, serverChecksumFlag, /*isHead=*/true),
+                 StatusCode::kInvalidArg);
+    ASSERT_ERROR(validateServerComputedChecksum(validWrite, forwardedOpts, serverChecksumFlag, /*isHead=*/false),
+                 StatusCode::kInvalidArg);
+  }
+
+  // Rejects !isHead even if fromClient is true.
+  ASSERT_ERROR(validateServerComputedChecksum(validWrite, clientOpts, serverChecksumFlag, /*isHead=*/false),
+               StatusCode::kInvalidArg);
+
+  // Rejects non-WRITE update types.
+  for (UpdateType badType : {UpdateType::REMOVE, UpdateType::TRUNCATE, UpdateType::EXTEND}) {
+    UpdateIO badUpdate = validWrite;
+    badUpdate.updateType = badType;
+    ASSERT_ERROR(validateServerComputedChecksum(badUpdate, clientOpts, serverChecksumFlag, /*isHead=*/true),
+                 StatusCode::kInvalidArg);
+  }
+
+  // Rejects ChecksumType::NONE.
+  {
+    UpdateIO noneChecksum = validWrite;
+    noneChecksum.checksum.type = ChecksumType::NONE;
+    ASSERT_ERROR(validateServerComputedChecksum(noneChecksum, clientOpts, serverChecksumFlag, /*isHead=*/true),
+                 StatusCode::kInvalidArg);
+  }
+
+  // Rejects BYPASS_RDMAXMIT without SEND_DATA_INLINE.
+  {
+    uint32_t bypassOnlyFlags = serverChecksumFlag;
+    BITFLAGS_SET(bypassOnlyFlags, FeatureFlags::BYPASS_RDMAXMIT);
+    ASSERT_ERROR(validateServerComputedChecksum(validWrite, clientOpts, bypassOnlyFlags, /*isHead=*/true),
+                 StatusCode::kInvalidArg);
+  }
+
+  // Materialization also validates update type, checksum type, and non-null staged data.
+  {
+    UpdateIO update;
+    update.updateType = UpdateType::REMOVE;
+    update.checksum.type = ChecksumType::CRC32C;
+    ASSERT_ERROR(materializeServerComputedChecksum(update, serverChecksumFlag, nullptr), StatusCode::kInvalidArg);
+
+    update.updateType = UpdateType::WRITE;
+    update.length = 1;
+    update.checksum.type = ChecksumType::NONE;
+    ASSERT_ERROR(materializeServerComputedChecksum(update, serverChecksumFlag, nullptr), StatusCode::kInvalidArg);
+
+    update.checksum.type = ChecksumType::CRC32C;
+    ASSERT_ERROR(materializeServerComputedChecksum(update, serverChecksumFlag, nullptr), StatusCode::kInvalidArg);
+
+    update.length = 0;
+    ASSERT_OK(materializeServerComputedChecksum(update, serverChecksumFlag, nullptr));
+    EXPECT_EQ(update.checksum, ChecksumInfo::create(ChecksumType::CRC32C, nullptr, 0));
+  }
 }
 
-TEST(ServerComputedChecksum, MaterializesAndPreservesFlagForNewServerForwarding) {
+TEST(ServerComputedChecksum, HeadMaterializesClearsFlagAndSuccessorDetectsCorruption) {
   const std::array<uint8_t, 7> data{2, 3, 5, 7, 11, 13, 17};
   UpdateReq headReq;
+  headReq.payload.key.chunkId = ChunkId{42, 7};
+  headReq.payload.chunkSize = 1_MB;
+  headReq.payload.offset = 0;
+  headReq.payload.length = static_cast<uint32_t>(data.size());
+  headReq.payload.updateVer = ChunkVer{1};
   headReq.payload.updateType = UpdateType::WRITE;
-  headReq.payload.length = data.size();
   headReq.payload.checksum = ChecksumInfo{ChecksumType::CRC32C, 0};
   headReq.options.fromClient = true;
   BITFLAGS_SET(headReq.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
 
-  auto noFlag = headReq.payload;
-  ASSERT_OK(materializeServerComputedChecksum(noFlag, 0, nullptr));
-  EXPECT_EQ(noFlag.checksum, (ChecksumInfo{ChecksumType::CRC32C, 0}));
+  // Without flag, materialize is a no-op.
+  {
+    auto noFlag = headReq.payload;
+    ASSERT_OK(materializeServerComputedChecksum(noFlag, 0, nullptr));
+    EXPECT_EQ(noFlag.checksum, (ChecksumInfo{ChecksumType::CRC32C, 0}));
+  }
 
+  // Head validates and materializes checksum over staged data.
+  ASSERT_OK(validateServerComputedChecksum(headReq.payload, headReq.options, headReq.featureFlags, /*isHead=*/true));
   ASSERT_OK(materializeServerComputedChecksum(headReq.payload, headReq.featureFlags, data.data()));
-  auto expected = ChecksumInfo::create(ChecksumType::CRC32C, data.data(), data.size());
+  const auto expected = ChecksumInfo::create(ChecksumType::CRC32C, data.data(), data.size());
   EXPECT_EQ(headReq.payload.checksum, expected);
 
+  // If SERVER_COMPUTE_CHECKSUM were NOT cleared when forwarding, successor MUST reject it.
+  {
+    auto unClearedSuccessor = headReq;
+    unClearedSuccessor.options.fromClient = false;
+    EXPECT_TRUE(BITFLAGS_CONTAIN(unClearedSuccessor.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM));
+    ASSERT_ERROR(validateServerComputedChecksum(unClearedSuccessor.payload,
+                                                unClearedSuccessor.options,
+                                                unClearedSuccessor.featureFlags,
+                                                /*isHead=*/false),
+                 StatusCode::kInvalidArg);
+  }
+
+  // Head clears SERVER_COMPUTE_CHECKSUM before forwarding to successor.
   auto successorReq = headReq;
   successorReq.options.fromClient = false;
-  EXPECT_TRUE(BITFLAGS_CONTAIN(successorReq.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM));
-  ASSERT_OK(materializeServerComputedChecksum(successorReq.payload, successorReq.featureFlags, data.data()));
+  BITFLAGS_CLEAR(successorReq.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
+  EXPECT_FALSE(BITFLAGS_CONTAIN(successorReq.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM));
+  ASSERT_OK(validateServerComputedChecksum(
+      successorReq.payload, successorReq.options, successorReq.featureFlags, /*isHead=*/false));
+
+  // Simulate Head -> Middle corruption during forwarding.
+  auto corruptedData = data;
+  corruptedData[0] ^= 0xFF;
+
+  // Successor MUST NOT recompute/overwrite Head's checksum over corrupted data.
+  ASSERT_OK(materializeServerComputedChecksum(successorReq.payload, successorReq.featureFlags, corruptedData.data()));
   EXPECT_EQ(successorReq.payload.checksum, expected);
+
+  // Verify against a real StorageTarget + UpdateWorker that successor catches Head->Middle corruption.
+  folly::test::TemporaryDirectory tmpPath;
+  constexpr TargetId targetId{0};
+  StorageTargets::Config storageTargetConfig;
+  storageTargetConfig.set_target_num_per_path(1);
+  storageTargetConfig.set_target_paths({tmpPath.path()});
+  storageTargetConfig.set_allow_disk_without_uuid(true);
+
+  StorageTargets::CreateConfig createConfig;
+  createConfig.set_chunk_size_list({1_MB});
+  createConfig.set_physical_file_count(4);
+  createConfig.set_allow_disk_without_uuid(true);
+  createConfig.set_target_ids({targetId});
+
+  AtomicallyTargetMap targetMap;
+  StorageTargets targets(storageTargetConfig, targetMap);
+  ASSERT_OK(targets.create(createConfig));
+  auto targetResult = targetMap.snapshot()->getTarget(targetId);
+  ASSERT_OK(targetResult);
+  auto storageTarget = (*targetResult)->storageTarget;
+
+  UpdateWorker::Config updateWorkerConfig;
+  UpdateWorker updateWorker(updateWorkerConfig);
+  ASSERT_OK(updateWorker.start(1));
+
+  ChunkEngineUpdateJob updateChunk{};
+  ServiceRequestContext requestCtx;
+  // Suppress DFATAL on expected checksum mismatch in debug builds without enabling random failure points.
+  requestCtx.debugFlags.injectRandomServerError = true;
+
+  {
+    UpdateJob corruptedJob(requestCtx, successorReq.payload, successorReq.options, updateChunk, storageTarget);
+    corruptedJob.state().data = corruptedData.data();
+    folly::coro::blockingWait(updateWorker.enqueue(&corruptedJob));
+    folly::coro::blockingWait(corruptedJob.complete());
+    ASSERT_ERROR(corruptedJob.result().lengthInfo, StorageCode::kChecksumMismatch);
+  }
+
+  {
+    UpdateJob validJob(requestCtx, successorReq.payload, successorReq.options, updateChunk, storageTarget);
+    validJob.state().data = data.data();
+    folly::coro::blockingWait(updateWorker.enqueue(&validJob));
+    folly::coro::blockingWait(validJob.complete());
+    ASSERT_OK(validJob.result().lengthInfo);
+    EXPECT_EQ(*validJob.result().lengthInfo, data.size());
+
+    auto metadata = storageTarget->queryChunk(successorReq.payload.key.chunkId);
+    ASSERT_OK(metadata);
+    EXPECT_EQ(metadata->checksum(), expected);
+  }
 }
 
 TEST(ServerComputedChecksum, ChunkReplicaAppendPreservesMetadataAndCombinesChecksum) {

@@ -1,5 +1,6 @@
 #include "common/net/TransportPool.h"
 
+#include <algorithm>
 #include <folly/Random.h>
 #include <folly/logging/xlog.h>
 
@@ -15,15 +16,43 @@ monitor::ValueRecorder connectedCountRecorder{"common.net.connected_count"};
 
 }  // namespace
 
-TransportPtr TransportSet::acquire(uint32_t idx) {
-  ensureSize(idx);
-  auto it = idxToTransport_[idx];
+TransportSet::TransportSet(TransportSet &&other) noexcept
+    : transports_(std::move(other.transports_)) {
+  for (auto it = transports_.begin(); it != transports_.end(); ++it) {
+    auto slot = devSlot(it->second.preferredIbDevId);
+    ensureSize(slot, it->second.idx);
+    idxToTransportByDev_[slot][it->second.idx] = it;
+  }
+  other.idxToTransportByDev_ = {};
+}
+
+TransportSet &TransportSet::operator=(TransportSet &&other) noexcept {
+  if (this != &other) {
+    transports_ = std::move(other.transports_);
+    idxToTransportByDev_ = {};
+    for (auto it = transports_.begin(); it != transports_.end(); ++it) {
+      auto slot = devSlot(it->second.preferredIbDevId);
+      ensureSize(slot, it->second.idx);
+      idxToTransportByDev_[slot][it->second.idx] = it;
+    }
+    other.idxToTransportByDev_ = {};
+  }
+  return *this;
+}
+
+TransportPtr TransportSet::acquire(uint32_t idx, int8_t preferredIbDevId /* = -1 */) {
+  auto slot = devSlot(preferredIbDevId);
+  ensureSize(slot, idx);
+  auto it = idxToTransportByDev_[slot][idx];
   return UNLIKELY(it == transports_.end()) ? nullptr : it->first;
 }
 
-void TransportSet::add(TransportPtr tr, uint32_t idx) {
-  ensureSize(idx);
-  idxToTransport_[idx] = transports_.insert_or_assign(std::move(tr), idx).first;
+void TransportSet::add(TransportPtr tr, uint32_t idx, int8_t preferredIbDevId /* = -1 */) {
+  auto slot = devSlot(preferredIbDevId);
+  ensureSize(slot, idx);
+  int8_t normalizedDevId = (slot == 0) ? static_cast<int8_t>(-1) : static_cast<int8_t>(slot - 1);
+  idxToTransportByDev_[slot][idx] =
+      transports_.insert_or_assign(std::move(tr), SlotRef{normalizedDevId, idx}).first;
 }
 
 bool TransportSet::remove(TransportPtr tr) {
@@ -63,21 +92,25 @@ uint32_t TransportSet::checkAll(Duration expiredTime) {
   return removed;
 }
 
-void TransportSet::ensureSize(uint32_t idx) {
-  auto size = idxToTransport_.size();
+void TransportSet::ensureSize(size_t slot, uint32_t idx) {
+  auto &vec = idxToTransportByDev_[slot];
+  auto size = vec.size();
   if (LIKELY(idx < size)) {
     return;
   }
+  size = std::max<size_t>(size, kDefaultMaxConnections);
   while (size <= idx) {
     size *= 2;
   }
-  idxToTransport_.resize(size, transports_.end());
+  vec.resize(size, transports_.end());
 }
 
 TransportSet::TransportMap::iterator TransportSet::erase(TransportMap::iterator it) {
-  ensureSize(it->second);
-  if (idxToTransport_[it->second] == it) {
-    idxToTransport_[it->second] = transports_.end();
+  auto slot = devSlot(it->second.preferredIbDevId);
+  auto idx = it->second.idx;
+  auto &vec = idxToTransportByDev_[slot];
+  if (idx < vec.size() && vec[idx] == it) {
+    vec[idx] = transports_.end();
   }
   return transports_.erase(it);
 }
@@ -116,11 +149,17 @@ void TransportPool::remove(TransportPtr tr) {
       addr);
 }
 
-std::pair<TransportPtr, bool> TransportPool::get(Address addr, IOWorker &io_worker) {
+std::pair<TransportPtr, bool> TransportPool::get(Address addr,
+                                                 IOWorker &io_worker,
+                                                 int8_t preferredIbDevId /* = -1 */) {
   uint32_t idx = folly::Random::rand32() % config_.max_connections();
+  int8_t effectiveDevId =
+      (addr.isRDMA() && preferredIbDevId >= 0 && preferredIbDevId < static_cast<int8_t>(IBDevice::kMaxDeviceCnt))
+          ? preferredIbDevId
+          : static_cast<int8_t>(-1);
 
   // 1. try to find transport in thread local cache.
-  auto &cached = (*tlsCache_)[TransportCacheKey{addr, idx}];
+  auto &cached = (*tlsCache_)[TransportCacheKey{addr, idx, effectiveDevId}];
   auto transport = cached.lock();
   if (LIKELY(transport != nullptr && !transport->invalidated())) {
     return std::make_pair(std::move(transport), false);
@@ -132,15 +171,15 @@ std::pair<TransportPtr, bool> TransportPool::get(Address addr, IOWorker &io_work
       [&](Map &map) {
         // 2. try to find transport in pool.
         auto &set = map[addr];
-        transport = set.acquire(idx);
+        transport = set.acquire(idx, effectiveDevId);
         if (LIKELY(transport != nullptr)) {
           cached = transport;
           return std::make_pair(std::move(transport), false);
         }
 
         // 3. create a new transport. still protected by mutex.
-        transport = Transport::create(addr, io_worker);
-        set.add(transport, idx);
+        transport = Transport::create(addr, io_worker, effectiveDevId);
+        set.add(transport, idx, effectiveDevId);
         if (addr.ip == 0) {
           acceptedCountRecorder.set(++acceptedCount);
         } else {

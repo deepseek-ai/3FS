@@ -9,6 +9,8 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <type_traits>
+#include <unordered_set>
 
 #include "TargetSelection.h"
 #include "common/logging/LogHelper.h"
@@ -677,18 +679,21 @@ BatchReq buildBatchRequest(const ClientRequestContext &requestCtx,
 
 // ReadIO
 
-template <>
-typename hf3fs::storage::BatchReadReq buildBatchRequest(const ClientRequestContext &requestCtx,
-                                                        const ClientId &clientId,
-                                                        std::atomic_uint64_t &nextRequestId,
-                                                        const StorageClient::Config &config,
-                                                        const ReadOptions &options,
-                                                        const flat::UserInfo &userInfo,
-                                                        const std::vector<ReadIO *> &ops) {
+hf3fs::storage::BatchReadReq buildBatchReadRequest(const ClientRequestContext &requestCtx,
+                                                   const ClientId &clientId,
+                                                   std::atomic_uint64_t &nextRequestId,
+                                                   const StorageClient::Config &config,
+                                                   const ReadOptions &options,
+                                                   const flat::UserInfo &userInfo,
+                                                   const std::vector<ReadIO *> &ops,
+                                                   std::vector<ReadIO *> &validOps) {
   std::vector<hf3fs::storage::ReadIO> payloads;
   payloads.reserve(ops.size());
+  validOps.clear();
+  validOps.reserve(ops.size());
   size_t requestedBytes = 0;
-  bool hasGpuBuffer = false;  // Track if any IO uses GPU buffer
+  bool hasGpuBuffer = false;
+  bool allGpuBuffers = true;
   auto requestTagSet = monitor::instanceTagSet("batchRead");
   auto tagged_bytes_per_operation = bytes_per_operation.getRecorderWithTag(requestTagSet);
 
@@ -699,24 +704,44 @@ typename hf3fs::storage::BatchReadReq buildBatchRequest(const ClientRequestConte
     hf3fs::storage::GlobalKey key{op->routingTarget.getVersionedChainId(), op->chunkId};
 
     auto offset = op->buffer->offsetOf(op->data, op->length);
-    XLOGF_IF(DFATAL, !offset, "Read IO data range was not validated before request build");
-    auto remoteBuf = op->buffer->subrangeRemote(offset.value_or(0), op->length);
+    if (UNLIKELY(!offset)) {
+      XLOGF(DFATAL, "Read IO data range was not validated before request build");
+      setErrorCodeOfOp(op, StorageClientCode::kInvalidArg);
+      continue;
+    }
+    auto remoteBuf = op->buffer->subrangeRemote(*offset, op->length);
+    if (UNLIKELY(!remoteBuf.valid())) {
+      XLOGF(ERR,
+            "Failed to construct valid RDMA remote buffer for read IO {} (offset {}, length {})",
+            fmt::ptr(op),
+            *offset,
+            op->length);
+      setErrorCodeOfOp(op, StorageClientCode::kMemoryError);
+      continue;
+    }
+
+    const bool isDevice = op->buffer && op->buffer->isDeviceMemory();
+    hasGpuBuffer = hasGpuBuffer || isDevice;
+    allGpuBuffers = allGpuBuffers && isDevice;
 
     requestedBytes += op->length;
     tagged_bytes_per_operation->addSample(op->length);
 
-    if (op->buffer && op->buffer->isDeviceMemory()) {
-      hasGpuBuffer = true;
-    }
-
     op->requestId = requestId;
+    validOps.push_back(op);
     payloads.push_back({op->offset, op->length, std::move(key), remoteBuf});
   }
 
-  bytes_per_request.addSample(requestedBytes, requestTagSet);
-  ops_per_request.addSample(ops.size(), requestTagSet);
+  allGpuBuffers = allGpuBuffers && !validOps.empty();
 
-  auto checksumType = options.verifyChecksum() ? config.chunk_checksum_type() : ChecksumType::NONE;
+  if (!validOps.empty()) {
+    bytes_per_request.addSample(requestedBytes, requestTagSet);
+    ops_per_request.addSample(validOps.size(), requestTagSet);
+  }
+
+  // Skip server-side checksum computation for GPU-only read batches because the
+  // client does not dereference device memory to verify checksums.
+  auto checksumType = (options.verifyChecksum() && !allGpuBuffers) ? config.chunk_checksum_type() : ChecksumType::NONE;
   uint32_t featureFlags = buildFeatureFlagsFromOptions(options.debug());
 
   // Do not use inline data for GPU buffers - cannot memcpy to GPU memory
@@ -726,6 +751,11 @@ typename hf3fs::storage::BatchReadReq buildBatchRequest(const ClientRequestConte
 
   if (options.allowReadUncommitted()) {
     BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::ALLOW_READ_UNCOMMITTED);
+  }
+
+  // Ask the server to flush its RDMA WRITEs into GPU memory before responding.
+  if (hasGpuBuffer && config.enable_gdr_read_flush()) {
+    BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::GDR_READ_FLUSH);
   }
 
   return hf3fs::storage::BatchReadReq{std::move(payloads),
@@ -841,7 +871,8 @@ template <typename Req, typename Rsp, auto Method>
 CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenger,
                                                       ClientRequestContext &requestCtx,
                                                       const hf3fs::flat::NodeInfo &nodeInfo,
-                                                      const Req &request) {
+                                                      const Req &request,
+                                                      int8_t preferredIbDevId) {
   monitor::ScopedLatencyWriter latencyWriter(request_latency, requestCtx.requestTagSet);
   monitor::ScopedCounterWriter inflightRequests(inflight_requests,
                                                 atomic_inflight_requests.at(requestCtx.methodType),
@@ -851,6 +882,9 @@ CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenge
   net::UserRequestOptions options;
   options.timeout = requestCtx.requestTimeout;
   options.sendRetryTimes = 1;
+  if (preferredIbDevId >= 0) {
+    options.preferredIbDevId = preferredIbDevId;
+  }
 
   if (auto reqInfo = RequestInfo::get(); reqInfo && reqInfo->canceled()) {
     XLOGF(WARN, "Request {} {} canceled", reqInfo->describe(), fmt::ptr(&request));
@@ -1073,18 +1107,38 @@ std::vector<std::pair<NodeId, std::vector<Op *>>> groupOpsByNodeId(ClientRequest
                                                                    const size_t maxBatchSize,
                                                                    const size_t maxBatchBytes,
                                                                    const bool randomShuffle) {
-  std::unordered_map<NodeId, std::vector<Op *>> opsWithChannelId;
-  std::unordered_map<NodeId, std::vector<Op *>> opsGroupedByNode;
-  std::unordered_map<NodeId, size_t> opsGroupBytes;
+  // Ops are grouped by (nodeId, affinity) so that a batch of device buffers shares one preferred IB device
+  // and never mixes host and device buffers (0 = host, preferredIbDevId + 2 >= 1 = device).
+  using GroupKey = std::pair<NodeId, int>;
+  struct GroupKeyHash {
+    size_t operator()(const GroupKey &key) const noexcept {
+      return std::hash<NodeId>{}(key.first) * 31 + std::hash<int>{}(key.second);
+    }
+  };
+  auto affinityOf = []([[maybe_unused]] const Op *op) -> int {
+    if constexpr (std::is_same_v<Op, ReadIO> || std::is_same_v<Op, WriteIO>) {
+      if (op->buffer && op->buffer->isDeviceMemory()) {
+        return static_cast<int>(op->buffer->preferredIbDevId()) + 2;
+      }
+    }
+    return 0;
+  };
+
+  std::unordered_map<GroupKey, std::vector<Op *>, GroupKeyHash> opsWithChannelId;
+  std::unordered_map<GroupKey, std::vector<Op *>, GroupKeyHash> opsGroupedByNode;
+  std::unordered_map<GroupKey, size_t, GroupKeyHash> opsGroupBytes;
+  std::unordered_set<NodeId> accessedNodes;
 
   for (auto op : ops) {
+    GroupKey key{op->routingTarget.targetInfo.nodeId, affinityOf(op)};
+    accessedNodes.insert(key.first);
     // put ops with channel ids to a separate map
     if (op->routingTarget.channel.id != ChannelId{0}) {
       XLOGF(DBG7, "Operation {} already assigned to {}", fmt::ptr(op), op->routingTarget.channel);
-      opsWithChannelId[op->routingTarget.targetInfo.nodeId].push_back(op);
+      opsWithChannelId[key].push_back(op);
     } else {
-      opsGroupedByNode[op->routingTarget.targetInfo.nodeId].push_back(op);
-      opsGroupBytes[op->routingTarget.targetInfo.nodeId] += op->dataLen();
+      opsGroupedByNode[key].push_back(op);
+      opsGroupBytes[key] += op->dataLen();
     }
   }
 
@@ -1097,21 +1151,23 @@ std::vector<std::pair<NodeId, std::vector<Op *>>> groupOpsByNodeId(ClientRequest
 
   std::vector<std::pair<NodeId, std::vector<Op *>>> batches;
 
-  for (const auto &[nodeId, opsGroup] : opsGroupedByNode) {
+  for (const auto &[key, opsGroup] : opsGroupedByNode) {
+    const auto &nodeId = key.first;
     size_t batchBytes = 0;
     size_t numBatches = 0;
     std::vector<Op *> batchOps;
 
     size_t remainingOps = opsGroup.size();
-    size_t remainingBytes = opsGroupBytes[nodeId];
+    size_t remainingBytes = opsGroupBytes[key];
     size_t avgBatchSize = calcAvgSize(remainingOps, maxBatchSize);
     size_t avgBatchBytes = calcAvgSize(remainingBytes, maxBatchBytes);
 
     for (size_t opIndex = 0; opIndex < opsGroup.size(); opIndex++) {
       auto op = opsGroup[opIndex];
 
-      if ((batchOps.size() >= avgBatchSize && batchOps.size() + remainingOps > maxBatchSize) ||
-          (batchBytes + op->dataLen() > avgBatchBytes && batchBytes + remainingBytes > maxBatchBytes)) {
+      if (!batchOps.empty() &&
+          ((batchOps.size() >= avgBatchSize && batchOps.size() + remainingOps > maxBatchSize) ||
+           (batchBytes + op->dataLen() > avgBatchBytes && batchBytes + remainingBytes > maxBatchBytes))) {
         // add a batch of ops
         batches.emplace_back(nodeId, std::move(batchOps));
         batchOps.clear();
@@ -1135,7 +1191,7 @@ std::vector<std::pair<NodeId, std::vector<Op *>>> groupOpsByNodeId(ClientRequest
     requestCtx.userCallBytes += batchBytes;
   }
 
-  accessed_servers_per_user_call.addSample(opsGroupedByNode.size(), requestCtx.requestTagSet);
+  accessed_servers_per_user_call.addSample(accessedNodes.size(), requestCtx.requestTagSet);
   bytes_per_user_call.addSample(requestCtx.userCallBytes, requestCtx.requestTagSet);
   requests_per_user_call.addSample(batches.size(), requestCtx.requestTagSet);
   ops_per_user_call.addSample(ops.size(), requestCtx.requestTagSet);
@@ -1148,14 +1204,14 @@ std::vector<std::pair<NodeId, std::vector<Op *>>> groupOpsByNodeId(ClientRequest
   // move ops with channel ids to the front of batches
 
   if (UNLIKELY(!opsWithChannelId.empty())) {
-    for (auto &[nodeId, opsGroup] : opsWithChannelId) {
+    for (auto &[key, opsGroup] : opsWithChannelId) {
       XLOGF(DBG3,
             "Move {} ops with channel ids to the front of batches, routed to {}, first op {} assigned to {}",
             opsGroup.size(),
-            nodeId,
+            key.first,
             fmt::ptr(opsGroup.front()),
             opsGroup.front()->routingTarget.channel);
-      batches.emplace(batches.begin(), nodeId, std::move(opsGroup));
+      batches.emplace(batches.begin(), key.first, std::move(opsGroup));
     }
   }
 
@@ -1346,7 +1402,8 @@ CoTryTask<BatchRsp> StorageClientImpl::sendBatchRequest(StorageMessenger &messen
                                                         std::shared_ptr<hf3fs::client::RoutingInfo const> routingInfo,
                                                         const NodeId &nodeId,
                                                         const BatchReq &batchReq,
-                                                        const std::vector<Op *> &ops) {
+                                                        const std::vector<Op *> &ops,
+                                                        int8_t preferredIbDevId) {
   auto nodeInfo = getNodeInfo(routingInfo, hf3fs::flat::NodeId(nodeId));
 
   if (!nodeInfo) {
@@ -1356,7 +1413,11 @@ CoTryTask<BatchRsp> StorageClientImpl::sendBatchRequest(StorageMessenger &messen
   }
 
   auto startTime = hf3fs::SteadyClock::now();
-  auto response = co_await callMessengerMethod<BatchReq, BatchRsp, Method>(messenger, requestCtx, *nodeInfo, batchReq);
+  auto response = co_await callMessengerMethod<BatchReq, BatchRsp, Method>(messenger,
+                                                                           requestCtx,
+                                                                           *nodeInfo,
+                                                                           batchReq,
+                                                                           preferredIbDevId);
 
   if (!response) {
     XLOGF(ERR,
@@ -1693,7 +1754,7 @@ CoTryTask<void> StorageClientImpl::batchReadWithoutRetry(ClientRequestContext &r
   std::shared_ptr<hf3fs::client::RoutingInfo const> routingInfo = getCurrentRoutingInfo();
   auto targetedOps = selectRoutingTargetForOps(requestCtx, routingInfo, targetSelectionOptions, readIOs);
 
-  // select storage target for each IO and group by node id
+  // select storage target for each IO and group by (nodeId, preferred IB device of device buffers)
 
   auto batches = groupOpsByNodeId(requestCtx,
                                   targetedOps,
@@ -1705,6 +1766,14 @@ CoTryTask<void> StorageClientImpl::batchReadWithoutRetry(ClientRequestContext &r
 
   auto sendReq =
       [&, this](size_t batchIndex, const NodeId &nodeId, const std::vector<ReadIO *> &batchIOs) -> CoTask<bool> {
+    if (UNLIKELY(batchIOs.empty())) {
+      co_return true;
+    }
+    // all IOs in a batch share the same affinity, see groupOpsByNodeId()
+    const auto *firstBuffer = batchIOs.front()->buffer;
+    const int8_t preferredIbDevId =
+        firstBuffer && firstBuffer->isDeviceMemory() ? firstBuffer->preferredIbDevId() : int8_t{-1};
+
     SemaphoreGuard perServerReq(*readConcurrencyLimit_.getPerServerSemaphore(nodeId));
     co_await perServerReq.coWait();
 
@@ -1719,13 +1788,18 @@ CoTryTask<void> StorageClientImpl::batchReadWithoutRetry(ClientRequestContext &r
     // log the waiting time before communication starts
     requestCtx.logWaitingTime();
 
-    auto batchReq = buildBatchRequest<ReadIO, BatchReadReq>(requestCtx,
-                                                            clientId_,
-                                                            nextRequestId_,
-                                                            config_,
-                                                            options,
-                                                            userInfo,
-                                                            batchIOs);
+    std::vector<ReadIO *> validBatchIOs;
+    auto batchReq = buildBatchReadRequest(requestCtx,
+                                          clientId_,
+                                          nextRequestId_,
+                                          config_,
+                                          options,
+                                          userInfo,
+                                          batchIOs,
+                                          validBatchIOs);
+    if (UNLIKELY(validBatchIOs.empty())) {
+      co_return false;
+    }
 
     auto response =
         co_await sendBatchRequest<ReadIO, BatchReadReq, BatchReadRsp, &StorageMessenger::batchRead>(messenger_,
@@ -1733,11 +1807,12 @@ CoTryTask<void> StorageClientImpl::batchReadWithoutRetry(ClientRequestContext &r
                                                                                                     routingInfo,
                                                                                                     nodeId,
                                                                                                     batchReq,
-                                                                                                    batchIOs);
+                                                                                                    validBatchIOs,
+                                                                                                    preferredIbDevId);
 
     if (BITFLAGS_CONTAIN(batchReq.featureFlags, FeatureFlags::SEND_DATA_INLINE) && bool(response)) {
       size_t totalDataLen = 0;
-      for (auto readIO : batchIOs) {
+      for (auto readIO : validBatchIOs) {
         totalDataLen += readIO->resultLen();
       }
 
@@ -1746,27 +1821,31 @@ CoTryTask<void> StorageClientImpl::batchReadWithoutRetry(ClientRequestContext &r
               "[BUG] Inline buffer size {} not equal to total data size {} of {} read IOs",
               response->inlinebuf.data.size(),
               totalDataLen,
-              batchIOs.size());
-        setErrorCodeOfOps(batchIOs, StorageClientCode::kFoundBug);
+              validBatchIOs.size());
+        setErrorCodeOfOps(validBatchIOs, StorageClientCode::kFoundBug);
         co_return false;
       }
 
-      auto inlinebuf = &response->inlinebuf.data[0];
-      for (auto readIO : batchIOs) {
+      const uint8_t *inlinebuf = response->inlinebuf.data.data();
+      for (auto readIO : validBatchIOs) {
+        const auto len = readIO->resultLen();
         // Skip CPU memcpy for GPU memory buffers - this should not happen
         // because inline data is disabled for GPU buffers, but check anyway
         if (readIO->buffer && readIO->buffer->isDeviceMemory()) {
           XLOGF(ERR, "BUG: Inline data received for GPU buffer - cannot memcpy to GPU memory");
           setErrorCodeOfOp(readIO, StorageClientCode::kInvalidArg);
+          inlinebuf += len;
           continue;
         }
-        std::memcpy(readIO->data, inlinebuf, readIO->resultLen());
-        inlinebuf += readIO->resultLen();
+        if (len > 0) {
+          std::memcpy(readIO->data, inlinebuf, len);
+          inlinebuf += len;
+        }
       }
     }
 
     if (options.verifyChecksum()) {
-      for (auto readIO : batchIOs) {
+      for (auto readIO : validBatchIOs) {
         if (readIO->result.lengthInfo && *readIO->result.lengthInfo > 0) {
           // Skip CPU checksum verification for GPU memory - server checksum is trusted
           if (readIO->buffer && readIO->buffer->isDeviceMemory()) {
@@ -1890,7 +1969,7 @@ CoTryTask<void> StorageClientImpl::batchWriteWithoutRetry(ClientRequestContext &
       XLOGF(WARN,
             "Cannot allocate channel ids for {} write IOs, first IO {}",
             batchIOs.size(),
-            fmt::ptr(batchIOs.front()));
+            !batchIOs.empty() ? fmt::ptr(batchIOs.front()) : nullptr);
       setErrorCodeOfOps(batchIOs, StorageClientCode::kResourceBusy);
       co_return false;
     }
@@ -1922,8 +2001,21 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
   hf3fs::storage::GlobalKey key{vChainId, hf3fs::storage::ChunkId(writeIO->chunkId)};
 
   auto offset = writeIO->buffer->offsetOf(writeIO->data, writeIO->length);
-  XLOGF_IF(DFATAL, !offset, "Write IO data range was not validated before request build");
-  auto remoteBuf = writeIO->buffer->subrangeRemote(offset.value_or(0), writeIO->length);
+  if (UNLIKELY(!offset)) {
+    XLOGF(DFATAL, "Write IO data range was not validated before request build");
+    setErrorCodeOfOp(writeIO, StorageClientCode::kInvalidArg);
+    co_return Void{};
+  }
+  auto remoteBuf = writeIO->buffer->subrangeRemote(*offset, writeIO->length);
+  if (UNLIKELY(!remoteBuf.valid())) {
+    XLOGF(ERR,
+          "Failed to construct valid RDMA remote buffer for write IO {} (offset {}, length {})",
+          fmt::ptr(writeIO),
+          *offset,
+          writeIO->length);
+    setErrorCodeOfOp(writeIO, StorageClientCode::kMemoryError);
+    co_return Void{};
+  }
 
   bytes_per_operation.addSample(writeIO->length, requestCtx.requestTagSet);
   bytes_per_request.addSample(writeIO->length, requestCtx.requestTagSet);
@@ -1972,11 +2064,13 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
 
   hf3fs::storage::WriteReq request{payload, tag, requestCtx.retryCount, userInfo, featureFlags, requestCtx.debugFlags};
 
+  int8_t preferredIbDevId = writeIO->buffer ? writeIO->buffer->preferredIbDevId() : int8_t{-1};
   auto response =
       co_await callMessengerMethod<WriteReq, WriteRsp, &StorageMessenger::write>(getStorageMessengerForUpdates(),
                                                                                  requestCtx,
                                                                                  nodeInfo,
-                                                                                 request);
+                                                                                 request,
+                                                                                 preferredIbDevId);
 
   if (!response) {
     XLOGF(ERR,

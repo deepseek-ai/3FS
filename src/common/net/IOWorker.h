@@ -67,10 +67,10 @@ class IOWorker {
   Result<TransportPtr> addIBSocket(std::unique_ptr<IBSocket> sock);
 
   // send a batch of items asynchronously to specified address. [thread-safe]
-  void sendAsync(Address addr, WriteList list);
+  void sendAsync(Address addr, WriteList list, int8_t preferredIbDevId = -1);
 
   // retry a batch of items asynchronously to specified address. [thread-safe]
-  void retryAsync(Address addr, WriteList list);
+  void retryAsync(Address addr, WriteList list, int8_t preferredIbDevId = -1);
 
   // drop all connections.
   void dropConnections(bool dropAll = true, bool dropIncome = false) { pool_.dropConnections(dropAll, dropIncome); }
@@ -84,7 +84,7 @@ class IOWorker {
  protected:
   friend class Transport;
   // get a valid transport.
-  TransportPtr getTransport(Address addr);
+  TransportPtr getTransport(Address addr, int8_t preferredIbDevId = -1);
   // remove a transport.
   void remove(TransportPtr transport) { pool_.remove(std::move(transport)); }
 
@@ -92,7 +92,7 @@ class IOWorker {
   CoTryTask<void> startConnect(TransportPtr transport, Address addr);
 
   // wait and retry.
-  CoTryTask<void> waitAndRetry(Address addr, WriteList list);
+  CoTryTask<void> waitAndRetry(Address addr, WriteList list, int8_t preferredIbDevId = -1);
 
   // start a `Transport::doRead` task in current thread or thread pool.
   void startReadTask(Transport *transport, bool error, bool logError = true);

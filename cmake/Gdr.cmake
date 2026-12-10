@@ -1,0 +1,23 @@
+include(CheckSymbolExists)
+include(CMakePushCheckState)
+
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_LIBRARIES ibverbs)
+check_symbol_exists(ibv_reg_dmabuf_mr "infiniband/verbs.h" HF3FS_HAVE_IBV_REG_DMABUF_MR)
+cmake_pop_check_state()
+
+if(HF3FS_HAVE_IBV_REG_DMABUF_MR)
+  message(STATUS "GPUDirect RDMA: ibv_reg_dmabuf_mr available (DMA-BUF GDR enabled, zero CUDA Toolkit dependency)")
+else()
+  message(STATUS "GPUDirect RDMA: ibv_reg_dmabuf_mr not found in libibverbs (DMA-BUF MR registration will return ENOTSUP)")
+endif()
+
+function(target_add_gdr_support TARGET)
+  cmake_parse_arguments(GDR "" "SCOPE" "" ${ARGN})
+  if(NOT GDR_SCOPE)
+    set(GDR_SCOPE PRIVATE)
+  endif()
+  if(HF3FS_HAVE_IBV_REG_DMABUF_MR)
+    target_compile_definitions(${TARGET} ${GDR_SCOPE} HF3FS_HAVE_IBV_REG_DMABUF_MR=1)
+  endif()
+endfunction()

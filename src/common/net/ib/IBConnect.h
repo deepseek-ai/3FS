@@ -65,11 +65,12 @@ struct IBQueryRsp {
       }
     }
   };
-  Result<Match> selectDevice(const std::string &describe, uint64_t counter);
+  Result<Match> selectDevice(const std::string &describe, uint64_t counter, int8_t preferredIbDevId = -1);
   void findMatchDevices(const std::string &describe,
                         std::vector<IBQueryRsp::Match> &ibMatches,
                         std::vector<IBQueryRsp::Match> &roceMatches,
-                        bool checkZone);
+                        bool checkZone,
+                        int8_t preferredIbDevId = -1);
 };
 
 struct IBConnectConfig {

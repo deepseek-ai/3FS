@@ -27,6 +27,11 @@ namespace hf3fs::storage {
 
 struct Components;
 
+Result<Void> validateServerComputedChecksum(const UpdateIO &updateIO,
+                                            const UpdateOptions &updateOptions,
+                                            uint32_t featureFlags,
+                                            bool isHead);
+
 Result<Void> materializeServerComputedChecksum(UpdateIO &updateIO, uint32_t featureFlags, const uint8_t *data);
 
 class StorageOperator {

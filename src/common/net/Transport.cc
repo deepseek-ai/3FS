@@ -50,11 +50,15 @@ monitor::DistributionRecorder batchWriteSize{"common_net_batch_write_size"};
 
 }  // namespace
 
-Transport::Transport(std::unique_ptr<Socket> socket, IOWorker &io_worker, Address serverAddr)
+Transport::Transport(std::unique_ptr<Socket> socket,
+                     IOWorker &io_worker,
+                     Address serverAddr,
+                     int8_t preferredIbDevId /* = -1 */)
     : socket_(std::move(socket)),
       ioWorker_(io_worker),
       connExecutor_(io_worker.connExecutorWeak()),
-      serverAddr_(serverAddr) {}
+      serverAddr_(serverAddr),
+      preferredIbDevId_(preferredIbDevId) {}
 
 Transport::~Transport() {
   if (auto eventLoop = eventLoop_.lock()) {
@@ -72,11 +76,16 @@ TransportPtr Transport::create(std::unique_ptr<Socket> socket, IOWorker &io_work
   return enable_shared_from_this::create(std::move(socket), io_worker, Address{0, 0, addrType});
 }
 
-std::shared_ptr<Transport> Transport::create(Address addr, IOWorker &io_worker) {
+std::shared_ptr<Transport> Transport::create(Address addr,
+                                             IOWorker &io_worker,
+                                             int8_t preferredIbDevId /* = -1 */) {
   if (addr.isTCP()) {
     return enable_shared_from_this::create(std::make_unique<TcpSocket>(), io_worker, addr);
   } else if (addr.isRDMA()) {
-    return enable_shared_from_this::create(std::make_unique<IBSocket>(io_worker.config_.ibsocket()), io_worker, addr);
+    return enable_shared_from_this::create(std::make_unique<IBSocket>(io_worker.config_.ibsocket()),
+                                           io_worker,
+                                           addr,
+                                           preferredIbDevId);
   }
   return nullptr;
 }
@@ -88,7 +97,7 @@ CoTryTask<void> Transport::connect(Address addr, Duration timeout) {
         std::make_shared<CoreRequestOptions>()};
     auto tcpCtx = serde::ClientContext(ioWorker_, tcpAddr, connectOptions);
     auto ibSocket = dynamic_cast<IBSocket *>(socket_.get());
-    co_return co_await ibSocket->connect(tcpCtx, timeout);
+    co_return co_await ibSocket->connect(tcpCtx, timeout, preferredIbDevId_);
   } else if (addr.isTCP()) {
     auto tcpSocket = dynamic_cast<TcpSocket *>(socket_.get());
     co_return co_await tcpSocket->connect(addr, timeout);
@@ -333,7 +342,7 @@ void Transport::tryToCleanUp(bool isWrite) {
     auto retryList = inWritingList_.extractForRetry();
     retryList.concat(mpscWriteList_.takeOut().extractForRetry());
     if (!retryList.empty()) {
-      ioWorker_.retryAsync(serverAddr_, std::move(retryList));
+      ioWorker_.retryAsync(serverAddr_, std::move(retryList), preferredIbDevId_);
     }
     wakeUpAfterLastReadAndWriteFinished(flags_ |= kLastWriteFinished);
   } else {

@@ -9,18 +9,10 @@
 
 namespace hf3fs::lib::agent {
 using flat::UserInfo;
-
 namespace detail {
-
-using ReadHoleZeroer = std::function<Result<Void>(const storage::client::ReadIO &, size_t offset, size_t length)>;
-
-void finishReadResults(std::vector<ssize_t> &res,
-                       std::span<const storage::client::ReadIO> ios,
-                       bool allowHoles,
-                       const ReadHoleZeroer &zeroRange);
-
+// Folds per-chunk read results into per-iov results (exposed for tests).
+void finishReadResults(std::vector<ssize_t> &res, std::span<const storage::client::ReadIO> ios, bool allowHoles);
 }  // namespace detail
-
 class PioV {
  public:
   PioV(storage::client::StorageClient &storageClient, int chunkSizeLim, std::vector<ssize_t> &res);

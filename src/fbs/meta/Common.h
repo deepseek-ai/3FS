@@ -156,6 +156,8 @@ class InodeId {
 
   // 3fs-virt/rm-rf: 0xfffffffffffffffd
   static constexpr InodeId rmRf() { return InodeId(-3); }
+  // 3fs-virt/gdr-sock: 0xfffffffffffffffc
+  static constexpr InodeId gdrSock() { return InodeId(-4ull); }
   // temporary InodeId used by rm-rf or mv symlink: [0xfdffffe700000001, 0xffffffe700000000]
   static constexpr InodeId virtTemporary(InodeId toRemove) { return InodeId(-(100ull << 30) - toRemove.u64()); }
 
@@ -204,6 +206,7 @@ static_assert(InodeId::iovDir().u64() == 0xffffffff80000000ull);
 static_assert(InodeId::iov(0).u64() == 0xffffffff7fff0001ull);
 static_assert(InodeId::iov(65535).u64() == 0xffffffff7ffe0002ull);
 static_assert(InodeId::rmRf().u64() == 0xfffffffffffffffdull);
+static_assert(InodeId::gdrSock().u64() == 0xfffffffffffffffcull);
 static_assert(InodeId::virtTemporary(InodeId(0)).u64() == 0xffffffe700000000ull);
 static_assert(InodeId::virtTemporary(InodeId(0x1ffffffffffffff)).u64() == 0xfdffffe700000001ull);
 static_assert(InodeId::getConf().u64() == 0xffffffff00000000ull);
@@ -220,6 +223,7 @@ static constexpr auto spacialInodeRanges =
                    InodeId::iov(65535),
                    InodeId::iov(0),
                    InodeId::iovDir(),
+                   InodeId::gdrSock(),
                    InodeId::rmRf(),
                    InodeId::virt()});
 constexpr inline bool checkSpecialInode() {

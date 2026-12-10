@@ -1,23 +1,16 @@
 #include <array>
 #include <cstring>
 #include <fcntl.h>
-#include <functional>
-#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <memory>
-#include <mutex>
-#include <string>
-#include <string_view>
 #include <sys/mman.h>
 #include <type_traits>
 #include <unistd.h>
-#include <utility>
+#include <variant>
 #include <vector>
 
-#include "client/storage/StorageClient.h"
 #include "client/storage/StorageClientInMem.h"
-#include "common/net/ib/SetupIB.h"
-#include "fuse/FuseClients.h"
+#include "common/net/ib/RDMABuf.h"
 #include "fuse/IoRing.h"
 #include "fuse/IovTable.h"
 #include "fuse/PioV.h"
@@ -25,60 +18,42 @@
 #include "tests/GtestHelpers.h"
 
 namespace hf3fs::fuse {
-
-class IovTableTestHelper {
- public:
-  static Result<int> insert(IovTable &table, std::shared_ptr<IovEntry> entry) {
-    auto iovd = table.entries_->alloc();
-    if (!iovd) {
-      return makeError(ClientAgentCode::kTooManyOpenFiles, "too many test iovs");
-    }
-
-    auto published = table.publishEntry(*iovd, std::move(entry));
-    if (!published) {
-      table.entries_->dealloc(*iovd);
-      RETURN_ERROR(published);
-    }
-    return *iovd;
-  }
-
-  static bool removeExpected(IovTable &table, int iovd, const std::shared_ptr<IovEntry> &expected) {
-    std::unique_lock lock(table.mutex_);
-    return table.removeEntryLocked(iovd, expected);
-  }
-};
-
 namespace {
 
-meta::UserInfo user(uint32_t uid = 0, uint32_t gid = 0) { return meta::UserInfo{meta::Uid(uid), meta::Gid(gid)}; }
+using storage::client::IOBuffer;
+
+// RDMABuf::Inner is private; naming it through decltype lets tests build an unregistered device-memory buffer
+// (no IB devices, no MRs) so the device-buffer code paths can run without GPU hardware.
+using RDMABufInner = std::remove_pointer_t<decltype(std::declval<const net::RDMABuf &>().raw())>;
+
+std::shared_ptr<IOBuffer> makeBuf(uint8_t *mem, size_t len, bool device = false) {
+  return std::make_shared<IOBuffer>(net::RDMABuf(new RDMABufInner(mem, len, device)));
+}
 
 class TestShm {
  public:
   explicit TestShm(size_t size)
-      : name_("/hf3fs-iov-table-" + Uuid::random().toHexString()),
-        path_(Path("/dev/shm") / name_.substr(1)) {
-    fd_ = shm_open(name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
-    if (fd_ >= 0 && ftruncate(fd_, size) == 0) {
-      valid_ = true;
-    }
+      : name_("/hf3fs-iov-gdr-" + Uuid::random().toHexString()) {
+    int fd = shm_open(name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+    valid_ = fd >= 0 && ftruncate(fd, static_cast<off_t>(size)) == 0;
+    if (fd >= 0) close(fd);
   }
-
-  ~TestShm() {
-    if (fd_ >= 0) {
-      close(fd_);
-    }
-    shm_unlink(name_.c_str());
-  }
-
+  ~TestShm() { shm_unlink(name_.c_str()); }
   bool valid() const { return valid_; }
-  const Path &path() const { return path_; }
+  Path path() const { return Path("/dev/shm") / name_.substr(1); }
 
  private:
   std::string name_;
-  Path path_;
-  int fd_ = -1;
   bool valid_ = false;
 };
+
+IoArgs makeArgs(const Uuid &id, size_t off, size_t len) {
+  IoArgs args{};
+  std::memcpy(args.bufId, id.data, sizeof(args.bufId));
+  args.bufOff = off;
+  args.ioLen = len;
+  return args;
+}
 
 class TestIovTableGdr : public ::testing::Test {
  protected:
@@ -86,14 +61,18 @@ class TestIovTableGdr : public ::testing::Test {
       : mgmtd_(tests::FakeMgmtdClient::create()),
         storageClient_(ClientId::random(), storageConfig_, *mgmtd_) {}
 
-  auto addIovForParser(IovTable &table, const char *key, const Path &target) {
-    return table.addIov(key, target, 1234, user(), folly::Executor::KeepAlive<>{}, storageClient_);
-  }
-
-  void expectParserError(IovTable &table, const char *key, std::string_view message) {
-    auto result = addIovForParser(table, key, Path("/dev/shm/unused"));
-    ASSERT_TRUE(result.hasError());
-    EXPECT_THAT(std::string(result.error().message()), testing::HasSubstr(std::string(message)));
+  // Chunk reads of 4 bytes each into `data`, all belonging to iov 0.
+  std::vector<storage::client::ReadIO> makeReads(uint8_t *data,
+                                                 IOBuffer *buffer,
+                                                 std::vector<Result<uint32_t>> results) {
+    std::vector<storage::client::ReadIO> reads;
+    for (uint32_t i = 0; i < results.size(); ++i) {
+      auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{90}, 0, i).pack());
+      auto read = storageClient_.createReadIO({}, chunkId, 0, 4, data + 4 * i, buffer, nullptr);
+      read.result.lengthInfo = std::move(results[i]);
+      reads.push_back(std::move(read));
+    }
+    return reads;
   }
 
   storage::client::StorageClient::Config storageConfig_;
@@ -101,444 +80,143 @@ class TestIovTableGdr : public ::testing::Test {
   storage::client::StorageClientInMem storageClient_;
 };
 
-class TestIovTableGdrWithIB : public TestIovTableGdr {
- public:
-  static void SetUpTestSuite() { net::test::SetupIB::SetUpTestSuite(); }
-};
+TEST_F(TestIovTableGdr, NegativeIoDepthIsBoundedAndRejectsIntMin) {
+  constexpr int kEntries = 32;
+  TestShm shm(IoRing::bytesRequired(kEntries));
+  if (!shm.valid()) GTEST_SKIP() << "POSIX shared memory is unavailable";
 
-}  // namespace
-
-TEST_F(TestIovTableGdr, ParsesAndValidatesGdrV2Keys) {
-  IovTable table;
-
-  auto result = addIovForParser(table, "abcdef1234567890abcdef1234567890.gdr.d0", Path("gdr://invalid"));
-  ASSERT_TRUE(result.hasError());
-  EXPECT_THAT(std::string(result.error().message()), testing::HasSubstr("failed to parse GDR target URI"));
-
-  expectParserError(table, "", "invalid shm key");
-  expectParserError(table, "abcdef1234567890abcdef1234567890..gdr.d0", "empty attr");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d", "invalid gpu device id");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d-1", "invalid gpu device id");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d1x", "invalid gpu device id");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gpu.d0", "invalid gdr attr");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d0.unknown", "unknown attr");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.d0", "gpu device id set for non-gdr key");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr", "gdr key missing gpu device id");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d0.b4096", "gdr key does not support");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d0.r4", "gdr key does not support");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.gdr.d0.t10", "gdr key does not support");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.r4.phx", "invalid priority");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.b0", "invalid block size");
-  expectParserError(table, "abcdef1234567890abcdef1234567890.r", "invalid io batch size");
-}
-
-TEST_F(TestIovTableGdrWithIB, HostEntrySupportsMetadataLookupAndDeadPidRemoval) {
-  constexpr pid_t kPid = 4242;
-  constexpr int kIoRingIndex = 7;
-  const auto size = IoRing::bytesRequired(4);
-  TestShm testShm(size);
-  if (!testShm.valid()) {
-    GTEST_SKIP() << "POSIX shared memory is unavailable";
-  }
-
-  auto id = Uuid::random();
-  auto key = id.toHexString() + ".r1";
-  auto owner = user(17, 23);
+  meta::UserInfo owner{meta::Uid(11), meta::Gid(12)};
   IovTable table;
   table.init(Path("/mnt/3fs"), 8);
-
-  auto added = table.addIov(key.c_str(), testShm.path(), kPid, owner, folly::Executor::KeepAlive<>{}, storageClient_);
-  ASSERT_OK(added);
-  ASSERT_TRUE(added->second);
-  added->second->iorIndex = kIoRingIndex;
-
-  auto iovd = table.iovDesc(added->first.id);
-  ASSERT_TRUE(iovd);
-  auto entry = table.entryAt(*iovd);
-  ASSERT_TRUE(entry);
-  EXPECT_FALSE(entry->isGpu());
-  EXPECT_EQ(entry->key, key);
-  EXPECT_EQ(entry->id, id);
-  EXPECT_EQ(entry->target, testShm.path());
-  EXPECT_EQ(entry->user, owner.uid);
-  EXPECT_EQ(entry->gid, owner.gid);
-  EXPECT_EQ(entry->pid, kPid);
-
-  auto stat = table.statIov(*iovd, owner);
-  ASSERT_OK(stat);
-  EXPECT_EQ(stat->asSymlink().target, testShm.path());
-  EXPECT_EQ(stat->acl.uid, owner.uid);
-  EXPECT_EQ(stat->acl.gid, owner.gid);
-  EXPECT_EQ(stat->acl.perm, meta::Permission(0400));
-  ASSERT_ERROR(table.statIov(*iovd, user(18, 23)), MetaCode::kNoPermission);
-
-  auto [dirEntries, inodes] = table.listIovs(owner);
-  ASSERT_EQ(dirEntries->size(), 4);
-  ASSERT_EQ(inodes->size(), 4);
-  EXPECT_EQ(dirEntries->back().name, key);
-  ASSERT_TRUE(inodes->back());
-  EXPECT_EQ(inodes->back()->asSymlink().target, testShm.path());
-
-  std::vector<Result<IoBufForIO>> bufs;
-  std::vector<IovLookupRequest> first{{id, 8, 16}, {id, 32, 8}};
-  table.lookupBufs(bufs, first, owner.uid);
-  ASSERT_EQ(bufs.size(), 2);
-  ASSERT_OK(bufs[0]);
-  ASSERT_OK(bufs[1]);
-  auto *firstPtr = ioBufPtr(bufs[0].value());
-  EXPECT_EQ(firstPtr, added->second->bufStart + 8);
-
-  std::vector<Result<IoBufForIO>> denied;
-  table.lookupBufs(denied, first, meta::Uid(18));
-  ASSERT_EQ(denied.size(), first.size());
-  ASSERT_ERROR(denied[0], MetaCode::kNoPermission);
-  ASSERT_ERROR(denied[1], MetaCode::kNoPermission);
-  ASSERT_ERROR(table.lookupBuf(IovLookupRequest{id, 0, 1}, meta::Uid(18)), MetaCode::kNoPermission);
-
-  Uuid missing = Uuid::random();
-  std::vector<IovLookupRequest> wrapped{{id, size - 4, 8}, {missing, 0, 1}};
-  table.lookupBufs(bufs, wrapped, owner.uid);
-  ASSERT_EQ(bufs.size(), 4);
-  ASSERT_OK(bufs[0]);
-  EXPECT_EQ(ioBufPtr(bufs[0].value()), firstPtr);
-  EXPECT_TRUE(bufs[2].hasError());
-  EXPECT_TRUE(bufs[3].hasError());
-
-  auto ioRingIndexes = table.removeIovsByPid(kPid);
-  ASSERT_EQ(ioRingIndexes, std::vector<int>({kIoRingIndex}));
-  EXPECT_FALSE(table.entryAt(*iovd));
-  EXPECT_TRUE(table.lookupIov(key.c_str(), owner).hasError());
-  EXPECT_TRUE(table.lookupBuf(IovLookupRequest{id, 0, 1}, owner.uid).hasError());
-}
-
-TEST_F(TestIovTableGdrWithIB, HostRmIovReturnsIoRingBuffer) {
-  TestShm testShm(IoRing::bytesRequired(2));
-  if (!testShm.valid()) {
-    GTEST_SKIP() << "POSIX shared memory is unavailable";
-  }
-
-  auto id = Uuid::random();
-  auto key = id.toHexString() + ".r1";
-  IovTable table;
-  table.init(Path("/mnt/3fs"), 2);
-  auto added = table.addIov(key.c_str(), testShm.path(), 123, user(), folly::Executor::KeepAlive<>{}, storageClient_);
-  ASSERT_OK(added);
-
-  auto removed = table.rmIov(key.c_str(), user());
-  ASSERT_OK(removed);
-  EXPECT_EQ(*removed, added->second);
-}
-
-TEST_F(TestIovTableGdrWithIB, HostAddRejectsDuplicateKeyAndUuidWithoutCorruptingReverseMaps) {
-  TestShm testShm(IoRing::bytesRequired(2));
-  if (!testShm.valid()) {
-    GTEST_SKIP() << "POSIX shared memory is unavailable";
-  }
-
-  auto id = Uuid::random();
-  auto readKey = id.toHexString() + ".r1";
-  auto writeKey = id.toHexString() + ".w1";
-  auto owner = user(31, 32);
-  IovTable table;
-  table.init(Path("/mnt/3fs"), 1);
-
-  auto first =
-      table.addIov(readKey.c_str(), testShm.path(), 1001, owner, folly::Executor::KeepAlive<>{}, storageClient_);
-  ASSERT_OK(first);
-  ASSERT_TRUE(first->second);
-  ASSERT_ERROR(
-      table.addIov(readKey.c_str(), testShm.path(), 1002, owner, folly::Executor::KeepAlive<>{}, storageClient_),
-      MetaCode::kExists);
-  ASSERT_ERROR(
-      table.addIov(writeKey.c_str(), testShm.path(), 1003, owner, folly::Executor::KeepAlive<>{}, storageClient_),
-      MetaCode::kExists);
-
-  ASSERT_OK(table.lookupBuf(IovLookupRequest{id, 0, 1}, owner.uid));
-  ASSERT_OK(table.rmIov(readKey.c_str(), owner));
-
-  auto replacement =
-      table.addIov(writeKey.c_str(), testShm.path(), 1004, owner, folly::Executor::KeepAlive<>{}, storageClient_);
-  ASSERT_OK(replacement);
-  ASSERT_ERROR(table.rmIov(writeKey.c_str(), owner, first->second), MetaCode::kNotFound);
-  ASSERT_OK(table.lookupIov(writeKey.c_str(), owner));
-  ASSERT_OK(table.lookupBuf(IovLookupRequest{id, 0, 1}, owner.uid));
-
-  ASSERT_OK(table.rmIov(writeKey.c_str(), owner));
-  EXPECT_TRUE(table.lookupBuf(IovLookupRequest{id, 0, 1}, owner.uid).hasError());
-}
-
-TEST_F(TestIovTableGdr, StalePidSnapshotCannotRemoveReusedDescriptor) {
-  IovTable table;
-  table.init(Path("/mnt/3fs"), 1);
-  auto owner = user(41, 42);
-
-  auto oldId = Uuid::random();
-  auto oldEntry = std::make_shared<IovEntry>(
-      IovEntry{oldId.toHexString(), oldId, Path("/old"), owner.uid, owner.gid, 2001, IovBuffer{}});
-  auto oldIovd = IovTableTestHelper::insert(table, oldEntry);
-  ASSERT_OK(oldIovd);
-  ASSERT_OK(table.rmIov(oldEntry->key.c_str(), owner));
-
-  auto newId = Uuid::random();
-  auto newEntry = std::make_shared<IovEntry>(
-      IovEntry{newId.toHexString(), newId, Path("/new"), owner.uid, owner.gid, 2002, IovBuffer{}});
-  auto newIovd = IovTableTestHelper::insert(table, newEntry);
-  ASSERT_OK(newIovd);
-  ASSERT_EQ(*newIovd, *oldIovd);
-
-  EXPECT_FALSE(IovTableTestHelper::removeExpected(table, *oldIovd, oldEntry));
-  EXPECT_EQ(table.entryAt(*newIovd), newEntry);
-  EXPECT_TRUE(table.removeIovsByPid(2001).empty());
-  EXPECT_EQ(table.entryAt(*newIovd), newEntry);
-}
-
-TEST_F(TestIovTableGdr, ClosedReadHoleZerosOnlyMissingRanges) {
-  std::array<uint8_t, 12> data{};
-  std::vector<storage::client::ReadIO> reads;
-  auto addRead = [&](uint32_t chunk, size_t dataOffset, Result<uint32_t> result) {
-    auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{77}, 0, chunk).pack());
-    auto read =
-        storageClient_
-            .createReadIO({}, chunkId, 0, 4, data.data() + dataOffset, nullptr, reinterpret_cast<void *>(size_t{0}));
-    read.result.lengthInfo = std::move(result);
-    reads.push_back(std::move(read));
-  };
-  addRead(0, 0, 2);
-  addRead(1, 4, makeError(StorageClientCode::kChunkNotFound));
-  addRead(2, 8, 4);
-
-  std::vector<ssize_t> result{0};
-  std::vector<std::pair<size_t, size_t>> zeroed;
-  lib::agent::detail::finishReadResults(
-      result,
-      reads,
-      true,
-      [&](const storage::client::ReadIO &, size_t offset, size_t length) -> Result<Void> {
-        zeroed.emplace_back(offset, length);
-        return Void{};
-      });
-
-  EXPECT_EQ(result, std::vector<ssize_t>({12}));
-  EXPECT_EQ(zeroed, (std::vector<std::pair<size_t, size_t>>{{2, 2}, {0, 4}}));
-}
-
-TEST_F(TestIovTableGdr, ReadHoleDoesNotLeakWhenNextIovStartsWithMissingChunk) {
-  std::array<uint8_t, 4> firstBuffer;
-  std::array<uint8_t, 8> secondBuffer;
-  firstBuffer.fill(0xAA);
-  secondBuffer.fill(0xBB);
-  std::vector<storage::client::ReadIO> reads;
-  auto addRead = [&](uint32_t chunk, size_t iovIdx, uint8_t *data, Result<uint32_t> result) {
-    auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{80}, 0, chunk).pack());
-    auto read = storageClient_.createReadIO({}, chunkId, 0, 4, data, nullptr, reinterpret_cast<void *>(iovIdx));
-    read.result.lengthInfo = std::move(result);
-    reads.push_back(std::move(read));
-  };
-  addRead(0, 0, firstBuffer.data(), 2);
-  addRead(1, 1, secondBuffer.data(), makeError(StorageClientCode::kChunkNotFound));
-  addRead(2, 1, secondBuffer.data() + 4, 4);
-
-  std::vector<ssize_t> result{0, 0};
-  lib::agent::detail::finishReadResults(
-      result,
-      reads,
-      true,
-      [](const storage::client::ReadIO &io, size_t offset, size_t length) -> Result<Void> {
-        std::memset(io.data + offset, 0, length);
-        return Void{};
-      });
-
-  EXPECT_EQ(result, (std::vector<ssize_t>{2, 8}));
-  EXPECT_EQ(firstBuffer, (std::array<uint8_t, 4>{0xAA, 0xAA, 0xAA, 0xAA}));
-  EXPECT_EQ(secondBuffer, (std::array<uint8_t, 8>{0, 0, 0, 0, 0xBB, 0xBB, 0xBB, 0xBB}));
-}
-
-TEST_F(TestIovTableGdr, ReadHoleDoesNotLeakWhenNextIovStartsWithShortRead) {
-  std::array<uint8_t, 4> firstBuffer;
-  std::array<uint8_t, 8> secondBuffer;
-  firstBuffer.fill(0xAA);
-  secondBuffer.fill(0xBB);
-  std::vector<storage::client::ReadIO> reads;
-  auto addRead = [&](uint32_t chunk, size_t iovIdx, uint8_t *data, uint32_t result) {
-    auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{81}, 0, chunk).pack());
-    auto read = storageClient_.createReadIO({}, chunkId, 0, 4, data, nullptr, reinterpret_cast<void *>(iovIdx));
-    read.result.lengthInfo = result;
-    reads.push_back(std::move(read));
-  };
-  addRead(0, 0, firstBuffer.data(), 2);
-  addRead(1, 1, secondBuffer.data(), 2);
-  addRead(2, 1, secondBuffer.data() + 4, 4);
-
-  std::vector<ssize_t> result{0, 0};
-  lib::agent::detail::finishReadResults(
-      result,
-      reads,
-      true,
-      [](const storage::client::ReadIO &io, size_t offset, size_t length) -> Result<Void> {
-        std::memset(io.data + offset, 0, length);
-        return Void{};
-      });
-
-  EXPECT_EQ(result, (std::vector<ssize_t>{2, 8}));
-  EXPECT_EQ(firstBuffer, (std::array<uint8_t, 4>{0xAA, 0xAA, 0xAA, 0xAA}));
-  EXPECT_EQ(secondBuffer, (std::array<uint8_t, 8>{0xBB, 0xBB, 0, 0, 0xBB, 0xBB, 0xBB, 0xBB}));
-}
-
-TEST_F(TestIovTableGdr, ReadHolePropagatesZeroFailureAndHonorsForbidMode) {
-  std::array<uint8_t, 8> data{};
-  std::vector<storage::client::ReadIO> reads;
-  for (uint32_t chunk = 0; chunk < 2; ++chunk) {
-    auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{78}, 0, chunk).pack());
-    auto read =
-        storageClient_
-            .createReadIO({}, chunkId, 0, 4, data.data() + chunk * 4, nullptr, reinterpret_cast<void *>(size_t{0}));
-    read.result.lengthInfo = chunk == 0 ? 2 : 4;
-    reads.push_back(std::move(read));
-  }
-
-  std::vector<ssize_t> result{0};
-  size_t zeroCalls = 0;
-  lib::agent::detail::finishReadResults(result,
-                                        reads,
-                                        true,
-                                        [&](const storage::client::ReadIO &, size_t, size_t) -> Result<Void> {
-                                          ++zeroCalls;
-                                          return makeError(StorageClientCode::kRemoteIOError,
-                                                           "injected GPU memset failure");
-                                        });
-  EXPECT_EQ(zeroCalls, 1u);
-  EXPECT_EQ(result[0], -static_cast<ssize_t>(StorageClientCode::kRemoteIOError));
-
-  result = {0};
-  zeroCalls = 0;
-  lib::agent::detail::finishReadResults(result,
-                                        reads,
-                                        false,
-                                        [&](const storage::client::ReadIO &, size_t, size_t) -> Result<Void> {
-                                          ++zeroCalls;
-                                          return Void{};
-                                        });
-  EXPECT_EQ(zeroCalls, 0u);
-  EXPECT_EQ(result[0], -static_cast<ssize_t>(ClientAgentCode::kHoleInIoOutcome));
-}
-
-TEST_F(TestIovTableGdr, FullReadHoleRemainsEofAndIsNotZeroFilled) {
-  std::array<uint8_t, 8> data{};
-  std::vector<storage::client::ReadIO> reads;
-  for (uint32_t chunk = 0; chunk < 2; ++chunk) {
-    auto chunkId = storage::ChunkId(meta::ChunkId(meta::InodeId{79}, 0, chunk).pack());
-    auto read =
-        storageClient_
-            .createReadIO({}, chunkId, 0, 4, data.data() + chunk * 4, nullptr, reinterpret_cast<void *>(size_t{0}));
-    if (chunk == 0) {
-      read.result.lengthInfo = 0;
-    } else {
-      read.result.lengthInfo = makeError(StorageClientCode::kChunkNotFound);
+  auto add = [&](const char *suffix) {
+    auto key = Uuid::random().toHexString() + suffix;
+    auto res = table.addIov(key.c_str(), shm.path(), 2001, owner, folly::Executor::KeepAlive<>{}, storageClient_);
+    if (res) {
+      EXPECT_TRUE(res->second && res->second->isIoRing);
+      EXPECT_FALSE(table.rmIov(key.c_str(), owner).hasError());
     }
-    reads.push_back(std::move(read));
+    return res;
+  };
+
+  ASSERT_OK(add(".r-16"));
+  ASSERT_OK(add(".w-32"));
+  ASSERT_OK(add(".r0"));
+  ASSERT_ERROR(add(".r-2147483648"), StatusCode::kInvalidArg);
+  ASSERT_ERROR(add(".w-33"), StatusCode::kInvalidArg);
+
+  IovTable uninit;  // null-table guard
+  auto key = Uuid::random().toHexString() + ".r1";
+  ASSERT_ERROR(uninit.addIov(key.c_str(), shm.path(), 1, owner, folly::Executor::KeepAlive<>{}, storageClient_),
+               StatusCode::kInvalidArg);
+}
+
+TEST_F(TestIovTableGdr, GpuIovAddRemoveAndUidAuth) {
+  std::array<uint8_t, 4096> mem{};
+  IovTable table;
+  table.init(Path("/mnt/3fs"), 8);
+  const meta::Uid owner(100), other(200);
+  const auto id = Uuid::random();
+
+  ASSERT_ERROR(table.addGpuIov(id, owner, nullptr), StatusCode::kInvalidArg);
+  auto buf = makeBuf(mem.data(), mem.size());
+  std::weak_ptr<IOBuffer> weak = buf;
+  ASSERT_OK(table.addGpuIov(id, owner, buf));
+  ASSERT_ERROR(table.addGpuIov(id, owner, buf), MetaCode::kExists);
+  buf.reset();
+  EXPECT_FALSE(weak.expired());  // the table holds a reference
+
+  auto args = makeArgs(id, 16, 64);
+  IoSqe sqe{0, nullptr};
+  std::vector<Result<IoBufForIO>> out;
+  table.lookupBufs(out, &args, &sqe, 1, 1, other);  // GPU IOVs are invisible to other uids
+  table.lookupBufs(out, &args, &sqe, 1, 1, owner);
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_TRUE(out[0].hasError());
+  ASSERT_OK(out[1]);
+  auto *gpu = std::get_if<GpuBufForIO>(&*out[1]);
+  ASSERT_NE(gpu, nullptr);
+  EXPECT_EQ(gpu->ptr(), mem.data() + 16);
+  ASSERT_OK(gpu->memh(64));
+  EXPECT_EQ(*gpu->memh(64), weak.lock().get());
+  ASSERT_ERROR(gpu->memh(mem.size()), StatusCode::kInvalidArg);
+
+  ASSERT_ERROR(table.rmGpuIov(id, other), MetaCode::kNoPermission);
+  ASSERT_OK(table.rmGpuIov(id, owner));
+  ASSERT_ERROR(table.rmGpuIov(id, owner), MetaCode::kNotFound);
+  EXPECT_FALSE(weak.expired());  // an in-flight IO view keeps the buffer (and its MR) alive
+  out.clear();
+  EXPECT_TRUE(weak.expired());
+
+  ASSERT_OK(table.addGpuIov(id, owner, makeBuf(mem.data(), mem.size())));
+  table.clearGpuIovs();
+  ASSERT_ERROR(table.rmGpuIov(id, owner), MetaCode::kNotFound);
+}
+
+TEST_F(TestIovTableGdr, LookupBufsValidatesSqeIndexAndBounds) {
+  std::array<uint8_t, 4096> mem{};
+  IovTable table;
+  table.init(Path("/mnt/3fs"), 8);
+  const meta::Uid uid(7);
+  const auto id = Uuid::random();
+  ASSERT_OK(table.addGpuIov(id, uid, makeBuf(mem.data(), mem.size())));
+
+  std::array<IoArgs, 3> args{makeArgs(id, 0, 4096), makeArgs(id, 4000, 97), makeArgs(Uuid::random(), 0, 1)};
+  std::array<IoSqe, 6> sqes{IoSqe{0, nullptr},
+                            IoSqe{-1, nullptr},
+                            IoSqe{3, nullptr},
+                            IoSqe{INT32_MIN, nullptr},
+                            IoSqe{1, nullptr},
+                            IoSqe{2, nullptr}};
+  std::vector<Result<IoBufForIO>> out;
+  table.lookupBufs(out, args.data(), sqes.data(), sqes.size(), args.size(), uid);
+  ASSERT_EQ(out.size(), sqes.size());
+  EXPECT_FALSE(out[0].hasError());
+  for (size_t i = 1; i < out.size(); ++i) {
+    EXPECT_TRUE(out[i].hasError()) << i;
   }
 
-  std::vector<ssize_t> result{0};
-  size_t zeroCalls = 0;
-  lib::agent::detail::finishReadResults(result,
-                                        reads,
-                                        true,
-                                        [&](const storage::client::ReadIO &, size_t, size_t) -> Result<Void> {
-                                          ++zeroCalls;
-                                          return Void{};
-                                        });
-
-  EXPECT_EQ(result[0], 0);
-  EXPECT_EQ(zeroCalls, 0u);
+  out.clear();
+  table.lookupBufs(out, nullptr, sqes.data(), 1, 1, uid);  // null args
+  IovTable uninit;
+  uninit.lookupBufs(out, args.data(), sqes.data(), 1, 1, uid);  // null table
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_TRUE(out[0].hasError());
+  EXPECT_TRUE(out[1].hasError());
 }
 
-#ifdef HF3FS_ENABLE_GDR
-
-TEST_F(TestIovTableGdr, GpuPublicationRejectsDuplicateKeyAndUuidAndSupportsReverseRemoval) {
-  IovTable table;
-  table.init(Path("/mnt/3fs"), 3);
-
-  std::shared_ptr<lib::GpuShmBuf> noHardwareBuffer;
-  auto owner = user(51, 52);
-  auto id = Uuid::random();
-  auto key = id.toHexString() + ".gdr.d0";
-  Path target("gdr://v2/device/0/allocation/64/offset/0/size/64/ipc/" + std::string(128, '0'));
-  auto first =
-      std::make_shared<IovEntry>(IovEntry{key, id, target, owner.uid, owner.gid, 3001, IovBuffer{noHardwareBuffer}});
-  ASSERT_OK(IovTableTestHelper::insert(table, first));
-
-  auto differentId = Uuid::random();
-  auto duplicateKey = std::make_shared<IovEntry>(
-      IovEntry{key, differentId, target, owner.uid, owner.gid, 3002, IovBuffer{noHardwareBuffer}});
-  ASSERT_ERROR(IovTableTestHelper::insert(table, duplicateKey), MetaCode::kExists);
-
-  auto replacementKey = id.toHexString() + ".gdr.d1";
-  auto duplicateId = std::make_shared<IovEntry>(
-      IovEntry{replacementKey, id, target, owner.uid, owner.gid, 3003, IovBuffer{noHardwareBuffer}});
-  ASSERT_ERROR(IovTableTestHelper::insert(table, duplicateId), MetaCode::kExists);
-  ASSERT_OK(table.lookupIov(key.c_str(), owner));
-
-  ASSERT_OK(table.rmIov(key.c_str(), owner));
-  ASSERT_OK(IovTableTestHelper::insert(table, duplicateId));
-  ASSERT_OK(table.lookupIov(replacementKey.c_str(), owner));
-  ASSERT_OK(table.rmIov(replacementKey.c_str(), owner));
-  EXPECT_TRUE(table.lookupIov(replacementKey.c_str(), owner).hasError());
+TEST_F(TestIovTableGdr, ConcatIoResErrorAfterHoleStaysNegativeWithoutZeroFill) {
+  for (auto first : {Result<uint32_t>(makeError(StorageClientCode::kChunkNotFound)), Result<uint32_t>(2u)}) {
+    std::array<uint8_t, 12> data;
+    data.fill(0xCC);
+    auto reads = makeReads(data.data(),
+                           nullptr,
+                           {first, makeError(StorageClientCode::kRemoteIOError, "injected"), Result<uint32_t>(4u)});
+    std::vector<ssize_t> res{0};
+    lib::agent::detail::finishReadResults(res, reads, true);
+    EXPECT_EQ(res[0], -static_cast<ssize_t>(StorageClientCode::kRemoteIOError));
+    for (auto b : data) EXPECT_EQ(b, 0xCC);
+  }
 }
 
-TEST_F(TestIovTableGdr, TaggedGpuEntryUsesNonNullSlotAndUnifiedMetadataPaths) {
-  IovTable table;
-  table.init(Path("/mnt/3fs"), 4);
-
-  auto id = Uuid::random();
-  auto key = id.toHexString() + ".gdr.d0";
-  Path target("gdr://v2/device/0/allocation/4096/offset/0/size/4096/ipc/" + std::string(128, '0'));
-  std::shared_ptr<lib::GpuShmBuf> noHardwareBuffer;
-  auto entry = std::make_shared<IovEntry>(
-      IovEntry{key, id, target, meta::Uid(7), meta::Gid(9), 5150, IovBuffer{noHardwareBuffer}});
-
-  auto iovd = IovTableTestHelper::insert(table, entry);
-  ASSERT_OK(iovd);
-  auto stored = table.entryAt(*iovd);
-  ASSERT_TRUE(stored);
-  EXPECT_TRUE(stored->isGpu());
-
-  auto stat = table.statIov(*iovd, user(7, 9));
-  ASSERT_OK(stat);
-  EXPECT_EQ(stat->asSymlink().target, target);
-  EXPECT_EQ(stat->acl.uid, meta::Uid(7));
-  EXPECT_EQ(stat->acl.gid, meta::Gid(9));
-
-  auto [dirEntries, inodes] = table.listIovs(user(7, 9));
-  ASSERT_EQ(dirEntries->size(), 4);
-  EXPECT_EQ(dirEntries->back().name, key);
-  ASSERT_TRUE(inodes->back());
-  EXPECT_EQ(inodes->back()->asSymlink().target, target);
-  ASSERT_ERROR(table.lookupBuf(IovLookupRequest{id, 0, 1}, meta::Uid(8)), MetaCode::kNoPermission);
-
-  auto removed = table.rmIov(key.c_str(), user(7, 9));
-  ASSERT_OK(removed);
-  EXPECT_FALSE(*removed);
-  EXPECT_FALSE(table.entryAt(*iovd));
-
-  auto deadId = Uuid::random();
-  auto deadKey = deadId.toHexString() + ".gdr.d0";
-  auto deadEntry = std::make_shared<IovEntry>(
-      IovEntry{deadKey, deadId, target, meta::Uid(7), meta::Gid(9), 5150, IovBuffer{noHardwareBuffer}});
-  auto deadIovd = IovTableTestHelper::insert(table, deadEntry);
-  ASSERT_OK(deadIovd);
-  EXPECT_TRUE(table.removeIovsByPid(5150).empty());
-  EXPECT_FALSE(table.entryAt(*deadIovd));
-
-  auto clearId = Uuid::random();
-  auto clearKey = clearId.toHexString() + ".gdr.d0";
-  auto clearEntry = std::make_shared<IovEntry>(
-      IovEntry{clearKey, clearId, target, meta::Uid(7), meta::Gid(9), 6160, IovBuffer{noHardwareBuffer}});
-  auto clearIovd = IovTableTestHelper::insert(table, clearEntry);
-  ASSERT_OK(clearIovd);
-  table.clearGpuIovs();
-  EXPECT_FALSE(table.entryAt(*clearIovd));
+TEST_F(TestIovTableGdr, ReadHoleZeroFillsHostButReportsHoleForDeviceBuffer) {
+  for (bool device : {false, true}) {
+    std::array<uint8_t, 8> data;
+    data.fill(0xCC);
+    auto buf = makeBuf(data.data(), data.size(), device);
+    auto reads = makeReads(data.data(), buf.get(), {Result<uint32_t>(2u), Result<uint32_t>(4u)});
+    std::vector<ssize_t> res{0};
+    lib::agent::detail::finishReadResults(res, reads, /*allowHoles=*/true);
+    if (device) {
+      EXPECT_EQ(res[0], -static_cast<ssize_t>(ClientAgentCode::kHoleInIoOutcome));
+      for (auto b : data) EXPECT_EQ(b, 0xCC);  // FUSE never writes device memory
+    } else {
+      EXPECT_EQ(res[0], 8);
+      EXPECT_EQ(data[2], 0);
+      EXPECT_EQ(data[3], 0);
+      EXPECT_EQ(data[0], 0xCC);
+    }
+  }
 }
 
-#endif
-
+}  // namespace
 }  // namespace hf3fs::fuse

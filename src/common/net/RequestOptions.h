@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <utility>
 
 #include "common/serde/Serde.h"
@@ -25,6 +27,7 @@ struct UserRequestOptions {
   SERDE_STRUCT_FIELD(compression, std::optional<CompressionOptions>{});
   SERDE_STRUCT_FIELD(logLongRunningThreshold, std::optional<Duration>{});
   SERDE_STRUCT_FIELD(reportMetrics, std::optional<bool>{});
+  SERDE_STRUCT_FIELD(preferredIbDevId, std::optional<int8_t>{});
 };
 
 struct CoreRequestOptions {
@@ -44,6 +47,9 @@ struct CoreRequestOptions {
     if (o.reportMetrics) {
       reportMetrics = o.reportMetrics.value();
     }
+    if (o.preferredIbDevId) {
+      preferredIbDevId = o.preferredIbDevId.value();
+    }
   }
 
   SERDE_STRUCT_FIELD(timeout, kClientRequestDefaultTimeout);
@@ -52,6 +58,7 @@ struct CoreRequestOptions {
   SERDE_STRUCT_FIELD(enableRDMAControl, false);
   SERDE_STRUCT_FIELD(logLongRunningThreshold, kClientRequestLogLongRunningThreshold);
   SERDE_STRUCT_FIELD(reportMetrics, false);
+  SERDE_STRUCT_FIELD(preferredIbDevId, std::optional<int8_t>{});
 };
 
 }  // namespace hf3fs::net

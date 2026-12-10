@@ -1,5 +1,6 @@
 #include "PioV.h"
 
+#include <cstdint>
 #include <limits>
 
 namespace hf3fs::lib::agent {
@@ -27,6 +28,10 @@ hf3fs::Result<Void> PioV::addRead(size_t idx,
     return Void{};
   }
 
+  if ((!buf && len) || reinterpret_cast<uintptr_t>(buf) > std::numeric_limits<uintptr_t>::max() - len) {
+    return makeError(StatusCode::kInvalidArg, "invalid read buffer address range");
+  }
+
   if (rios_.empty()) {
     rios_.reserve(res_.size());
   }
@@ -45,7 +50,7 @@ hf3fs::Result<Void> PioV::addRead(size_t idx,
                                                                            chunk,
                                                                            chunkOff,
                                                                            chunkLen,
-                                                                           (uint8_t *)buf + bufOff,
+                                                                           (uint8_t *)((uintptr_t)buf + bufOff),
                                                                            &memh,
                                                                            reinterpret_cast<void *>(idx)));
                             bufOff += chunkLen;
@@ -68,6 +73,10 @@ hf3fs::Result<Void> PioV::addWrite(size_t idx,
     return Void{};
   }
 
+  if ((!buf && len) || reinterpret_cast<uintptr_t>(buf) > std::numeric_limits<uintptr_t>::max() - len) {
+    return makeError(StatusCode::kInvalidArg, "invalid write buffer address range");
+  }
+
   if (wios_.empty()) {
     wios_.reserve(res_.size());
   }
@@ -87,7 +96,7 @@ hf3fs::Result<Void> PioV::addWrite(size_t idx,
                                                                             chunkOff,
                                                                             chunkLen,
                                                                             chunkSize,
-                                                                            (uint8_t *)buf + bufOff,
+                                                                            (uint8_t *)((uintptr_t)buf + bufOff),
                                                                             &memh,
                                                                             reinterpret_cast<void *>(idx)));
                             bufOff += chunkLen;
@@ -184,29 +193,18 @@ CoTryTask<void> PioV::executeWrite(const UserInfo &userInfo, const storage::clie
   co_return co_await storageClient_.batchWrite(wios_, userInfo, options);
 }
 
+// FUSE never touches GPU memory: a hole in a device buffer is reported instead of zero-filled.
 template <typename Io>
-Result<Void> zeroReadRange(const Io &io, size_t offset, size_t length) {
-  if (io.buffer == nullptr) {
-    return makeError(StorageClientCode::kInvalidArg, "read hole has no registered IOBuffer");
+static Result<Void> zeroReadRange(const Io &io, size_t off, size_t len) {
+  if (io.buffer && io.buffer->isDeviceMemory()) {
+    return makeError(ClientAgentCode::kHoleInIoOutcome, "cannot zero-fill read hole in device memory");
   }
-  if (offset > io.length || length > io.length - offset) {
-    return makeError(StorageClientCode::kInvalidArg,
-                     fmt::format("read hole range [{}, {}) exceeds IO length {}", offset, offset + length, io.length));
-  }
-
-  auto ioBufferOffset = io.buffer->offsetOf(io.data, io.length);
-  if (!ioBufferOffset || *ioBufferOffset > std::numeric_limits<size_t>::max() - offset) {
-    return makeError(StorageClientCode::kInvalidArg, "read hole is outside its registered IOBuffer");
-  }
-  return io.buffer->zeroRange(*ioBufferOffset + offset, length);
+  memset(io.data + off, 0, len);
+  return Void{};
 }
 
 template <typename Io>
-void concatIoRes(bool read,
-                 std::vector<ssize_t> &res,
-                 const Io &ios,
-                 bool allowHoles,
-                 const std::function<Result<Void>(const typename Io::value_type &, size_t, size_t)> &zeroRange) {
+void concatIoRes(bool read, std::vector<ssize_t> &res, const Io &ios, bool allowHoles) {
   ssize_t lastIovIdx = -1;
   bool inHole = false;
   std::optional<size_t> holeIo;
@@ -216,13 +214,13 @@ void concatIoRes(bool read,
   for (size_t i = 0; i < ios.size(); ++i, lastIovIdx = iovIdx) {
     const auto &io = ios[i];
     iovIdx = reinterpret_cast<ssize_t>(io.userCtx);
-    if (lastIovIdx != iovIdx) {
+    if (lastIovIdx != iovIdx) {  // never carry hole state across iovs
       inHole = false;
       holeIo = std::nullopt;
-      holeOff = 0;
-      holeSize = 0;
     }
-
+    if (res[iovIdx] < 0) {
+      continue;
+    }
     uint32_t iolen = 0;
     if (io.result.lengthInfo) {
       iolen = *io.result.lengthInfo;
@@ -254,17 +252,12 @@ void concatIoRes(bool read,
 
         if (read && allowHoles) {  // zerofill the hole we found
           auto &hio = ios[*holeIo];
-          auto zeroResult = zeroRange(hio, holeOff, hio.length - holeOff);
-          for (size_t j = *holeIo + 1; zeroResult && j < i; ++j) {
-            zeroResult = zeroRange(ios[j], 0, ios[j].length);
+          auto zeroRes = zeroReadRange(hio, holeOff, hio.length - holeOff);
+          for (size_t j = *holeIo + 1; zeroRes && j < i; ++j) {
+            zeroRes = zeroReadRange(ios[j], 0, ios[j].length);
           }
 
-          if (zeroResult) {
-            res[iovIdx] += holeSize;
-          } else {
-            XLOGF(ERR, "Failed to zero-fill read hole for iov index {}: {}", iovIdx, zeroResult.error());
-            res[iovIdx] = -static_cast<ssize_t>(zeroResult.error().code());
-          }
+          res[iovIdx] = zeroRes ? res[iovIdx] + (ssize_t)holeSize : -static_cast<ssize_t>(zeroRes.error().code());
 
           inHole = false;  // out of hole now, but we may begin a new hole
           holeIo = std::nullopt;
@@ -275,9 +268,7 @@ void concatIoRes(bool read,
     } else if (read && io.result.lengthInfo.error().code() == StorageClientCode::kChunkNotFound) {
       // ignore
     } else {
-      if (res[iovIdx] >= 0) {
-        res[iovIdx] = -static_cast<ssize_t>(io.result.lengthInfo.error().code());
-      }
+      res[iovIdx] = -static_cast<ssize_t>(io.result.lengthInfo.error().code());
     }
 
     if (res[iovIdx] < 0) {
@@ -299,18 +290,15 @@ void concatIoRes(bool read,
 
 void detail::finishReadResults(std::vector<ssize_t> &res,
                                std::span<const storage::client::ReadIO> ios,
-                               bool allowHoles,
-                               const ReadHoleZeroer &zeroRange) {
-  concatIoRes(true, res, ios, allowHoles, zeroRange);
+                               bool allowHoles) {
+  concatIoRes(true, res, ios, allowHoles);
 }
 
 void PioV::finishIo(bool allowHoles) {
   if (wios_.empty()) {
-    detail::finishReadResults(res_, rios_, allowHoles, zeroReadRange<storage::client::ReadIO>);
+    concatIoRes(true, res_, rios_, allowHoles);
   } else {
-    concatIoRes(false, res_, wios_, false, [](const storage::client::WriteIO &, size_t, size_t) -> Result<Void> {
-      return makeError(StorageClientCode::kInvalidArg, "write result cannot contain a readable hole");
-    });
+    concatIoRes(false, res_, wios_, false);
   }
 }
 }  // namespace hf3fs::lib::agent

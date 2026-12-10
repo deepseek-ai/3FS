@@ -378,6 +378,16 @@ const std::vector<NameInode> topVirtDirs{
      Inode{InodeId::setConf(), InodeData{Directory{InodeId{virtDirInode.id}}, Acl{Uid{0}, Gid{0}, Permission{0777}}}}},
 };
 
+const std::string gdrSockName = "gdr-sock";
+
+std::optional<Inode> lookupGdrSockInode() {
+  if (!d.gdrServer || d.gdrServer->sockPath().empty()) {
+    return std::nullopt;
+  }
+  return Inode{InodeId::gdrSock(),
+               InodeData{meta::Symlink{Path(d.gdrServer->sockPath())}, Acl{Uid{0}, Gid{0}, Permission{0444}}}};
+}
+
 std::optional<std::string> checkVirtDir(InodeId ino, const Inode **inode = nullptr) {
   if (ino == virtDirInode.id) {  // virtual dir /3fs-virt
     if (inode) {
@@ -598,7 +608,7 @@ bool flushAndSync(fuse_req_t req,
                   struct fuse_entry_param *e = nullptr) {
   auto ino = real_ino(fino);
 
-  struct fuse_file_info fi2{};
+  struct fuse_file_info fi2 {};
   if (!fi) {
     fi = &fi2;
   }
@@ -664,6 +674,16 @@ void hf3fs_lookup(fuse_req_t req, fuse_ino_t fparent, const char *name) {
           if (ni.name == name) {
             fillLinuxStat(e.attr, ni.inode);
             e.ino = linux_ino(ni.inode.id);
+            fuse_reply_entry(req, &e);
+            return;
+          }
+        }
+        if (gdrSockName == name) {
+          if (auto gdrInode = lookupGdrSockInode()) {
+            e.attr_timeout = d.userConfig.getConfig(userInfo).symlink_timeout();
+            e.entry_timeout = d.userConfig.getConfig(userInfo).symlink_timeout();
+            fillLinuxStat(e.attr, *gdrInode);
+            e.ino = linux_ino(gdrInode->id);
             fuse_reply_entry(req, &e);
             return;
           }
@@ -744,6 +764,14 @@ void hf3fs_getattr(fuse_req_t req, fuse_ino_t fino, struct fuse_file_info *fi) {
     fillLinuxStat(buf, *pino);
     fuse_reply_attr(req, &buf, d.userConfig.getConfig(userInfo).attr_timeout());
     return;
+  } else if (ino == InodeId::gdrSock()) {
+    if (auto gdrInode = lookupGdrSockInode()) {
+      fillLinuxStat(buf, *gdrInode);
+      fuse_reply_attr(req, &buf, d.userConfig.getConfig(userInfo).symlink_timeout());
+    } else {
+      fuse_reply_err(req, ENOENT);
+    }
+    return;
   } else {
     for (int prio = 0; prio <= 2; ++prio) {
       if (ino == d.iors.lookupSem(prio).id) {
@@ -815,7 +843,7 @@ void hf3fs_setattr(fuse_req_t req, fuse_ino_t fino, struct stat *attr, int to_se
   }
 
   auto ino = real_ino(fino);
-  struct fuse_file_info fi2{};
+  struct fuse_file_info fi2 {};
   if (!fi) {
     fi = &fi2;
   }
@@ -824,7 +852,7 @@ void hf3fs_setattr(fuse_req_t req, fuse_ino_t fino, struct stat *attr, int to_se
   XLOGF(OP_LOG_LEVEL, "hf3fs_setattr(ino={}, to_set={}, pid={})", ino, to_set, fuse_req_ctx(req)->pid);
   record("setattr", fuse_req_ctx(req)->uid);
 
-  if (checkVirtDir(ino)) {
+  if (checkVirtDir(ino) || ino == InodeId::gdrSock()) {
     fuse_reply_err(req, EPERM);
     return;
   }
@@ -920,6 +948,15 @@ void hf3fs_readlink(fuse_req_t req, fuse_ino_t fino) {
       fuse_reply_readlink(req, inode.data().asSymlink().target.c_str());
       return;
     }
+  }
+
+  if (ino == InodeId::gdrSock()) {
+    if (auto gdrInode = lookupGdrSockInode()) {
+      fuse_reply_readlink(req, gdrInode->data().asSymlink().target.c_str());
+    } else {
+      fuse_reply_err(req, ENOENT);
+    }
+    return;
   }
 
   if (checkVirtDir(ino)) {
@@ -1038,11 +1075,6 @@ void hf3fs_mkdir(fuse_req_t req, fuse_ino_t fparent, const char *name, mode_t mo
 
 void hf3fs_unlink(fuse_req_t req, fuse_ino_t fparent, const char *name) {
   auto userInfo = UserInfo(flat::Uid(fuse_req_ctx(req)->uid), flat::Gid(fuse_req_ctx(req)->gid), d.fuseToken);
-  if (d.userConfig.getConfig(userInfo).readonly()) {
-    fuse_reply_err(req, EROFS);
-    return;
-  }
-
   auto parent = real_ino(fparent);
 
   XLOGF(OP_LOG_LEVEL, "hf3fs_unlink(parent={}, name={}, pid={})", parent, name, fuse_req_ctx(req)->pid);
@@ -1071,6 +1103,11 @@ void hf3fs_unlink(fuse_req_t req, fuse_ino_t fparent, const char *name) {
       fuse_reply_err(req, EPERM);
     }
 
+    return;
+  }
+
+  if (d.userConfig.getConfig(userInfo).readonly()) {
+    fuse_reply_err(req, EROFS);
     return;
   }
 
@@ -1234,12 +1271,7 @@ void hf3fs_symlink(fuse_req_t req, const char *link, fuse_ino_t fparent, const c
                                        ior->ioDepth,
                                        *ior->iora);
           if (!res2) {
-            auto rollback = d.iovs.rmIov(name, userInfo, ior);
-            XLOGF_IF(ERR,
-                     !rollback,
-                     "failed to roll back iov {} after io-ring creation failed: {}",
-                     name,
-                     rollback.error());
+            d.iovs.rmIov(name, userInfo);  // roll back the iov added above
             handle_error(req, res2);
             return;
           }
@@ -1403,6 +1435,10 @@ void hf3fs_link(fuse_req_t req, fuse_ino_t fino, fuse_ino_t fnewparent, const ch
 
   if (checkVirtDir(ino)) {
     fuse_reply_err(req, EISDIR);
+    return;
+  }
+  if (ino == InodeId::gdrSock()) {
+    fuse_reply_err(req, EPERM);
     return;
   }
 
@@ -1786,7 +1822,7 @@ void hf3fs_opendir(fuse_req_t req, fuse_ino_t fino, struct fuse_file_info *fi) {
   XLOGF(OP_LOG_LEVEL, "hf3fs_opendir(ino={}, pid={})", ino, fuse_req_ctx(req)->pid);
   record("opendir", fuse_req_ctx(req)->uid);
 
-  fi->fh = (uintptr_t)new DirHandle{d.dirHandle.fetch_add(1), fuse_req_ctx(req)->pid, false};
+  fi->fh = (uintptr_t) new DirHandle{d.dirHandle.fetch_add(1), fuse_req_ctx(req)->pid, false};
 
   auto dname = checkVirtDir(ino);
   if (dname && *dname == "iovs") {
@@ -1822,9 +1858,17 @@ void hf3fs_releasedir(fuse_req_t req, fuse_ino_t fino, struct fuse_file_info *fi
 
   if (dh->iovDir) {
     // releasedir() is called only the last process with the inherited fd closes it or exits
-    auto ioRingIndexes = d.iovs.removeIovsByPid(dh->pid);
-    for (auto ioRingIndex : ioRingIndexes) {
-      d.iors.rmIoRing(ioRingIndex);
+    auto &iovs = *d.iovs.iovs;
+    auto n = iovs.slots.nextAvail.load();
+    for (int i = 0; i < n; ++i) {
+      auto iov = iovs.table[i].load();
+      if (iov && iov->pid == dh->pid) {
+        XLOGF(INFO, "unlinking iov {} symlink from dead pid {}", iov->key, dh->pid);
+        d.iovs.rmIov(iov->key.c_str(), meta::UserInfo{iov->user, meta::Gid{iov->user.toUnderType()}});
+        if (iov->isIoRing) {
+          d.iors.rmIoRing(iov->iorIndex);
+        }
+      }
     }
   }
 
@@ -2212,6 +2256,10 @@ void hf3fs_readdirplus(fuse_req_t req, fuse_ino_t fino, size_t size, off_t off, 
           pe->push_back(DirEntry(ino, ni.name, {ni.inode.id, ni.inode.data().getType(), ni.inode.data().acl}));
           pi->push_back(ni.inode);
         }
+        if (auto gdrInode = lookupGdrSockInode()) {  // gdrServer is set up before the mount starts
+          pe->push_back(DirEntry(ino, gdrSockName, {gdrInode->id, gdrInode->data().getType(), gdrInode->data().acl}));
+          pi->push_back(*gdrInode);
+        }
 
         rootEntries.store(pe);
         rootChildren.store(pi);
@@ -2393,7 +2441,7 @@ void hf3fs_setxattr(fuse_req_t req,
 
   // only support on directory
   const Inode *pino;
-  if (checkVirtDir(ino, &pino)) {
+  if (checkVirtDir(ino, &pino) || ino == InodeId::gdrSock()) {
     fuse_reply_err(req, ENOTSUP);
     return;
   }
@@ -2445,7 +2493,7 @@ void hf3fs_getxattr(fuse_req_t req, fuse_ino_t fino, const char *cname, size_t s
 
   // don't support on virtual directory
   const Inode *pino;
-  if (checkVirtDir(ino, &pino)) {
+  if (checkVirtDir(ino, &pino) || ino == InodeId::gdrSock()) {
     fuse_reply_err(req, ENOTSUP);
     return;
   }
@@ -2495,7 +2543,7 @@ void hf3fs_listxattr(fuse_req_t req, fuse_ino_t fino, size_t size) {
 
   // don't support on virtual directory
   const Inode *pino;
-  if (checkVirtDir(ino, &pino)) {
+  if (checkVirtDir(ino, &pino) || ino == InodeId::gdrSock()) {
     fuse_reply_err(req, ENOTSUP);
     return;
   }
@@ -2544,7 +2592,7 @@ void hf3fs_removexattr(fuse_req_t req, fuse_ino_t fino, const char *cname) {
 
   // don't support on virtual directory
   const Inode *pino;
-  if (checkVirtDir(ino, &pino)) {
+  if (checkVirtDir(ino, &pino) || ino == InodeId::gdrSock()) {
     fuse_reply_err(req, EPERM);
     return;
   }

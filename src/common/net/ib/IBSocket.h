@@ -124,7 +124,7 @@ class IBSocket : public Socket, folly::MoveOnly {
   IBSocket(const Config &config, IBPort port = {});
   ~IBSocket() override;
 
-  CoTryTask<void> connect(serde::ClientContext &ctx, Duration timeout);
+  CoTryTask<void> connect(serde::ClientContext &ctx, Duration timeout, int8_t preferredIbDevId = -1);
   Result<Void> accept(folly::IPAddressV4 ip, const IBConnectReq &req, Duration acceptTimeout = 15_s);
 
   std::string describe() override { return *describe_.rlock(); };

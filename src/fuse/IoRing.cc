@@ -3,6 +3,7 @@
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "PioV.h"
 #include "common/utils/UtcTime.h"
@@ -70,8 +71,8 @@ CoTask<void> IoRing::process(
     storage::client::StorageClient &storageClient,
     const storage::client::IoOptions &storageIo,
     UserConfig &userConfig,
-    std::function<void(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int)> &&lookupFiles,
-    std::function<void(std::vector<Result<IoBufForIO>> &, const IoArgs *, const IoSqe *, int)> &&lookupBufs) {
+    std::function<void(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int, int)> &&lookupFiles,
+    std::function<void(std::vector<Result<IoBufForIO>> &, const IoArgs *, const IoSqe *, int, int)> &&lookupBufs) {
   static monitor::LatencyRecorder overallLatency("usrbio.piov.overall", monitor::TagSet{{"mount_name", mountName}});
   static monitor::LatencyRecorder prepareLatency("usrbio.piov.prepare", monitor::TagSet{{"mount_name", mountName}});
   static monitor::LatencyRecorder submitLatency("usrbio.piov.submit", monitor::TagSet{{"mount_name", mountName}});
@@ -92,11 +93,30 @@ CoTask<void> IoRing::process(
 
   auto &config = userConfig.getConfig(userInfo_);
 
+  // Snapshot SQEs once from shared memory so client mutations cannot cause TOCTOU or OOB indexing.
+  std::vector<IoSqe> sqes(toProc);
+  for (int i = 0; i < toProc; ++i) {
+    sqes[i] = sqeSection[(spt + i) % entries];
+  }
+
   std::vector<ssize_t> res;
   if (!forRead_ && config.readonly()) {
     res = std::vector<ssize_t>(toProc, static_cast<ssize_t>(-StatusCode::kReadOnlyMode));
   } else {
     res = std::vector<ssize_t>(toProc, 0);
+
+    // Snapshot IoArgs once per valid SQE (index validated against [0, entries)).
+    std::vector<IoArgs> snapArgs(toProc);
+    std::vector<IoSqe> snapSqes(toProc);
+    for (int i = 0; i < toProc; ++i) {
+      if (sqes[i].index >= 0 && sqes[i].index < entries) {
+        snapArgs[i] = ringSection[sqes[i].index];
+        snapSqes[i] = IoSqe{i, sqes[i].userdata};
+      } else {
+        snapArgs[i] = IoArgs{};
+        snapSqes[i] = IoSqe{-1, sqes[i].userdata};
+      }
+    }
 
     size_t iod = 0, totalBytes = 0;
     std::set<uint64_t> distinctFiles;
@@ -104,29 +124,27 @@ CoTask<void> IoRing::process(
 
     std::vector<std::shared_ptr<RcInode>> inodes;
     inodes.reserve(toProc);
-    lookupFiles(inodes, ringSection, sqeSection + spt, std::min(toProc, entries - spt));
-    if ((int)inodes.size() < toProc) {
-      lookupFiles(inodes, ringSection, sqeSection, toProc - (int)inodes.size());
-    }
+    lookupFiles(inodes, snapArgs.data(), snapSqes.data(), toProc, toProc);
 
     std::vector<Result<IoBufForIO>> bufs;
     bufs.reserve(toProc);
-    lookupBufs(bufs, ringSection, sqeSection + spt, std::min(toProc, entries - spt));
-    if ((int)bufs.size() < toProc) {
-      lookupBufs(bufs, ringSection, sqeSection, toProc - (int)bufs.size());
-    }
+    lookupBufs(bufs, snapArgs.data(), snapSqes.data(), toProc, toProc);
 
     lib::agent::PioV ioExec(storageClient, config.chunk_size_limit(), res);
     std::vector<uint64_t> truncateVers;
+    std::vector<bool> writeStarted;
     if (!forRead_) {
       truncateVers.resize(toProc, 0);
+      writeStarted.resize(toProc, false);
     }
 
     for (int i = 0; i < toProc; ++i) {
-      auto idx = (spt + i) % entries;
-      auto sqe = sqeSection[idx];
+      if (snapSqes[i].index < 0) {
+        res[i] = -static_cast<ssize_t>(StatusCode::kInvalidArg);
+        continue;
+      }
 
-      const auto &args = ringSection[sqe.index];
+      const auto &args = snapArgs[i];
 
       ++iod;
       totalBytes += args.ioLen;
@@ -148,15 +166,13 @@ CoTask<void> IoRing::process(
         continue;
       }
 
-#ifdef HF3FS_ENABLE_GDR
-      auto bufPtr = ioBufPtr(bufs[i].value());
-      auto memh =
-          co_await std::visit([&](auto &b) -> CoTryTask<storage::client::IOBuffer *> { return b.memh(args.ioLen); },
-                              bufs[i].value());
-#else
-      auto bufPtr = bufs[i]->ptr();
-      auto memh = co_await bufs[i]->memh(args.ioLen);
-#endif
+      auto *gpu = std::get_if<GpuBufForIO>(&*bufs[i]);
+      auto *shm = std::get_if<lib::ShmBufForIO>(&*bufs[i]);
+      auto bufPtr = gpu ? gpu->ptr() : shm->ptr();
+      auto memh = gpu ? gpu->memh(args.ioLen) : Result<storage::client::IOBuffer *>(nullptr);
+      if (shm) {
+        memh = co_await shm->memh(args.ioLen);
+      }
       if (!memh) {
         res[i] = -static_cast<ssize_t>(memh.error().code());
         continue;
@@ -174,6 +190,7 @@ CoTask<void> IoRing::process(
           continue;
         }
         truncateVers[i] = *beginWrite;
+        writeStarted[i] = true;
       }
 
       auto addRes = forRead_ ? ioExec.addRead(i, inodes[i]->inode, 0, args.fileOff, args.ioLen, bufPtr, **memh)
@@ -215,24 +232,15 @@ CoTask<void> IoRing::process(
 
     if (!forRead_) {
       for (int i = 0; i < toProc; ++i) {
-        auto &inode = inodes[i];
-        if (!inode) {
+        if (!writeStarted[i] || !inodes[i]) {
           continue;
         }
-        auto sqe = sqeSection[(spt + i) % entries];
-        auto off = ringSection[sqe.index].fileOff;
-        auto r = res[i];
-        inode->finishWrite(userInfo_.uid, truncateVers[i], off, r);
+        inodes[i]->finishWrite(userInfo_, truncateVers[i], snapArgs[i].fileOff, res[i]);
       }
     }
   }
 
   auto newSpt = (spt + toProc) % entries;
-
-  std::vector<IoSqe> sqes(toProc);
-  for (int i = 0; i < toProc; ++i) {
-    sqes[i] = sqeSection[(spt + i) % entries];
-  }
 
   {
     // lock for between threads (io workers)

@@ -29,8 +29,6 @@ class StorageClientImpl : public StorageClient {
   hf3fs::client::ICommonMgmtdClient &getMgmtdClient() override { return mgmtdClient_; }
   void stop() override;
 
-  Result<IOBuffer> registerGpuIOBuffer(uint8_t *gpuPtr, size_t len) override;
-
   CoTryTask<void> batchRead(std::span<ReadIO> readIOs,
                             const flat::UserInfo &userInfo,
                             const ReadOptions &options = ReadOptions(),
@@ -140,7 +138,8 @@ class StorageClientImpl : public StorageClient {
   CoTryTask<Rsp> callMessengerMethod(StorageMessenger &messenger,
                                      ClientRequestContext &requestCtx,
                                      const hf3fs::flat::NodeInfo &nodeInfo,
-                                     const Req &request);
+                                     const Req &request,
+                                     int8_t preferredIbDevId = -1);
 
   template <typename Op, typename BatchReq, typename BatchRsp, auto Method>
   CoTryTask<BatchRsp> sendBatchRequest(StorageMessenger &messenger,
@@ -148,7 +147,8 @@ class StorageClientImpl : public StorageClient {
                                        std::shared_ptr<hf3fs::client::RoutingInfo const> routingInfo,
                                        const NodeId &nodeId,
                                        const BatchReq &batchReq,
-                                       const std::vector<Op *> &ops);
+                                       const std::vector<Op *> &ops,
+                                       int8_t preferredIbDevId = -1);
 
  private:
   class OperationConcurrencyLimit {

@@ -20,7 +20,6 @@
 #include <folly/logging/xlog.h>
 #include <gtest/gtest_prod.h>
 #include <infiniband/verbs.h>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -39,7 +38,6 @@ namespace hf3fs::net {
 using RDMABufMR = ibv_mr *;
 
 class RDMARemoteBuf {
- public:
   struct Rkey {
     uint32_t rkey = 0;
     int devId = -1;
@@ -47,6 +45,7 @@ class RDMARemoteBuf {
     bool operator==(const Rkey &) const = default;
   };
 
+ public:
   RDMARemoteBuf()
       : addr_(0),
         length_(0),
@@ -63,6 +62,9 @@ class RDMARemoteBuf {
   size_t size() const { return length_; }
 
   std::optional<uint32_t> getRkey(int devId) const {
+    if (UNLIKELY(devId < 0)) {
+      return std::nullopt;
+    }
     for (auto &rkey : rkeys_) {
       if (rkey.devId == devId) {
         return rkey.rkey;
@@ -88,7 +90,7 @@ class RDMARemoteBuf {
   }
 
   RDMARemoteBuf subrange(size_t offset, size_t len) const {
-    if (UNLIKELY(offset > length_ || len > length_ - offset)) {
+    if (UNLIKELY(offset > length_ || len > length_ - offset || addr_ > UINT64_MAX - offset)) {
       return RDMARemoteBuf();
     }
     RDMARemoteBuf remote = *this;
@@ -138,8 +140,6 @@ class RDMABufPool;
 
 class RDMABuf {
  public:
-  using BackingOwner = std::shared_ptr<void>;
-
   RDMABuf()
       : RDMABuf(nullptr, nullptr, 0) {}
 
@@ -163,12 +163,12 @@ class RDMABuf {
   bool empty() const { return size() == 0; }
 
   bool contains(const uint8_t *data, uint32_t len) const {
-    if (!buf_ || !begin_ || !data) {
+    if (UNLIKELY(!valid())) {
       return false;
     }
-    auto base = reinterpret_cast<uintptr_t>(begin_);
-    auto address = reinterpret_cast<uintptr_t>(data);
-    return address >= base && address - base <= length_ && len <= length_ - (address - base);
+    auto base = reinterpret_cast<uintptr_t>(ptr());
+    auto addr = reinterpret_cast<uintptr_t>(data);
+    return addr >= base && (addr - base) <= size() && len <= size() - (addr - base);
   }
 
   void resetRange() {
@@ -182,11 +182,7 @@ class RDMABuf {
     if (UNLIKELY(n > size())) {
       return false;
     }
-    auto next = addAddress(begin_, n);
-    if (UNLIKELY(!next)) {
-      return false;
-    }
-    begin_ = next;
+    begin_ = reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(begin_) + n);
     length_ -= n;
     return true;
   }
@@ -202,8 +198,7 @@ class RDMABuf {
     if (UNLIKELY(offset > size() || length > size() - offset)) {
       return RDMABuf();
     }
-    auto begin = addAddress(begin_, offset);
-    return begin ? RDMABuf(buf_, begin, length) : RDMABuf();
+    return RDMABuf(buf_, reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(begin_) + offset), length);
   }
 
   RDMABuf first(size_t length) const { return subrange(0, length); }
@@ -233,35 +228,24 @@ class RDMABuf {
   }
 
   RDMARemoteBuf toRemoteBuf() const {
-    std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> rkeys{};
+    std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> rkeys;
     if (UNLIKELY(!buf_ || !buf_->getRkeys(rkeys))) {
       return RDMARemoteBuf();
     }
-    return RDMARemoteBuf(reinterpret_cast<uint64_t>(begin_), length_, rkeys);
+    return RDMARemoteBuf((uint64_t)begin_, length_, rkeys);
   }
 
   operator RDMARemoteBuf() { return toRemoteBuf(); }
 
-  operator std::span<const uint8_t>() const {
-    assertHostAccessible();
-    return {ptr(), size()};
-  }
-  operator std::span<uint8_t>() {
-    assertHostAccessible();
-    return {ptr(), size()};
-  }
+  operator std::span<const uint8_t>() const { return {hostPtr(), size()}; }
+  operator std::span<uint8_t>() { return {hostPtr(), size()}; }
 
-  operator folly::MutableByteRange() {
-    assertHostAccessible();
-    return {ptr(), size()};
-  }
-  operator folly::ByteRange() const {
-    assertHostAccessible();
-    return {ptr(), size()};
-  }
+  operator folly::MutableByteRange() { return {hostPtr(), size()}; }
+  operator folly::ByteRange() const { return {hostPtr(), size()}; }
 
-  bool isDeviceMemory() const { return buf_ && buf_->cudaDeviceId().has_value(); }
-  std::optional<int> cudaDeviceId() const { return buf_ ? buf_->cudaDeviceId() : std::nullopt; }
+  bool isDeviceMemory() const { return buf_ && buf_->isDeviceMemory(); }
+  int8_t preferredIbDevId() const { return buf_ ? buf_->preferredIbDevId() : -1; }
+  uint32_t registeredDevMask() const { return buf_ ? buf_->registeredDevMask() : 0; }
 
   bool operator==(const RDMABuf &o) const = default;
 
@@ -270,8 +254,8 @@ class RDMABuf {
 
   class Inner : folly::MoveOnly {
    public:
-    static constexpr int kAccessFlags =
-        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_RELAXED_ORDERING;
+    static constexpr int kStrictAccessFlags = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ;
+    static constexpr int kAccessFlags = kStrictAccessFlags | IBV_ACCESS_RELAXED_ORDERING;
 
     Inner(size_t capacity)
         : Inner(std::weak_ptr<RDMABufPool>(), capacity) {}
@@ -281,36 +265,25 @@ class RDMABuf {
           ptr_(nullptr),
           capacity_(capacity),
           mrs_(),
-          ownsAllocation_(true),
-          cudaDeviceId_(),
-          backingOwner_() {}
+          userBuffer_(false) {}
 
-    Inner(uint8_t *buf, size_t len)
+    Inner(uint8_t *buf, size_t len, bool isDeviceMemory = false)
         : pool_(std::weak_ptr<RDMABufPool>()),
           ptr_(buf),
           capacity_(len),
           mrs_(),
-          ownsAllocation_(false),
-          cudaDeviceId_(),
-          backingOwner_() {}
-
-    Inner(uint8_t *buf, size_t len, int cudaDeviceId, BackingOwner backingOwner)
-        : pool_(),
-          ptr_(buf),
-          capacity_(len),
-          mrs_(),
-          ownsAllocation_(false),
-          cudaDeviceId_(cudaDeviceId),
-          backingOwner_(std::move(backingOwner)) {}
+          userBuffer_(true),
+          isDeviceMemory_(isDeviceMemory) {}
 
     Inner(Inner &&o)
         : pool_(std::move(o.pool_)),
           ptr_(std::exchange(o.ptr_, nullptr)),
           capacity_(std::exchange(o.capacity_, 0)),
           mrs_(std::exchange(o.mrs_, std::array<RDMABufMR, IBDevice::kMaxDeviceCnt>())),
-          ownsAllocation_(std::exchange(o.ownsAllocation_, false)),
-          cudaDeviceId_(std::exchange(o.cudaDeviceId_, std::nullopt)),
-          backingOwner_(std::move(o.backingOwner_)) {}
+          userBuffer_(std::exchange(o.userBuffer_, false)),
+          registeredDevs_(std::move(o.registeredDevs_)),
+          isDeviceMemory_(o.isDeviceMemory_),
+          preferredIbDevId_(o.preferredIbDevId_) {}
 
     ~Inner();
 
@@ -319,6 +292,7 @@ class RDMABuf {
     int init();
     int allocateMemory();
     int registerMemory();
+    int registerDmabufMemory(int dmabufFd, std::span<const uint8_t> ibDevIds, int accessFlags);
 
     RDMABufMR getMR(int dev) const;
     bool getRkeys(std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> &rkeys) const;
@@ -326,17 +300,26 @@ class RDMABuf {
     const uint8_t *ptr() const { return ptr_; }
     uint8_t *ptr() { return ptr_; }
     size_t capacity() const { return capacity_; }
-    std::optional<int> cudaDeviceId() const { return cudaDeviceId_; }
+    bool isDeviceMemory() const { return isDeviceMemory_; }
+    int8_t preferredIbDevId() const { return preferredIbDevId_; }
+    uint32_t registeredDevMask() const {
+      uint32_t mask = 0;
+      for (size_t i = 0; i < mrs_.size(); ++i) {
+        mask |= mrs_[i] ? (1u << i) : 0u;
+      }
+      return mask;
+    }
 
    private:
     std::weak_ptr<RDMABufPool> pool_;
     uint8_t *ptr_;
     size_t capacity_;
     std::array<RDMABufMR, IBDevice::kMaxDeviceCnt> mrs_;
-    bool ownsAllocation_;
-    std::optional<int> cudaDeviceId_;
-    // Destroyed after ~Inner() deregisters every MR and releases any owned allocation.
-    BackingOwner backingOwner_;
+    bool userBuffer_;
+    // Keeps devices alive until their MRs are deregistered, even across IBManager::reset().
+    std::array<IBDevice::Ptr, IBDevice::kMaxDeviceCnt> registeredDevs_{};
+    bool isDeviceMemory_ = false;
+    int8_t preferredIbDevId_ = -1;  // first successfully registered affine device (DMA-BUF only)
   };
 
   static RDMABuf allocate(size_t size, std::weak_ptr<RDMABufPool> pool);
@@ -359,27 +342,22 @@ class RDMABuf {
   static RDMABuf createFromUserBuffer(uint8_t *buf, size_t len);
 
   /**
-   * Prepare a CUDA device-memory view for GPUDirect RDMA and register it with
-   * every active IB device. The optional owner is released after all MRs have
-   * been deregistered. Pass -1 as the expected device to discover it from the
-   * pointer.
+   * Register a GPU DMA-BUF region with the specified PCIe-affine IB devices and
+   * return a view over [alignedIova + viewOffset, alignedIova + viewOffset + viewLen).
+   * Does not take ownership of or close dmabufFd.
    */
-  static Result<RDMABuf> createFromCudaBuffer(uint8_t *ptr,
-                                              size_t len,
-                                              int expectedCudaDeviceId,
-                                              BackingOwner backingOwner = {});
+  static Result<RDMABuf> createFromDmabuf(uint64_t alignedIova,
+                                          size_t alignedLen,
+                                          size_t viewOffset,
+                                          size_t viewLen,
+                                          int dmabufFd,
+                                          std::span<const uint8_t> affineIbDevIds,
+                                          bool allowRelaxedOrdering = true);
 
  private:
-  static uint8_t *addAddress(uint8_t *ptr, size_t offset) {
-    auto address = reinterpret_cast<uintptr_t>(ptr);
-    if (!ptr || address > std::numeric_limits<uintptr_t>::max() - offset) {
-      return nullptr;
-    }
-    return reinterpret_cast<uint8_t *>(address + offset);
-  }
-
-  void assertHostAccessible() const {
-    XLOGF_IF(FATAL, isDeviceMemory(), "CUDA device memory cannot be accessed as a host byte range");
+  uint8_t *hostPtr() const {
+    XLOGF_IF(FATAL, isDeviceMemory(), "Device memory cannot be accessed as a host byte range");
+    return begin_;
   }
 
   std::shared_ptr<Inner> buf_;
@@ -425,18 +403,14 @@ class RDMABufPool : public std::enable_shared_from_this<RDMABufPool>, folly::Mov
 template <>
 struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
   static constexpr auto serialize(const net::RDMARemoteBuf &buf, auto &out) {
+    // rkeys are sparse (indexed by devId), serialize only valid entries.
     uint8_t len = 0;
-    for (auto &rkey : buf.rkeys()) {
-      if (rkey.devId == -1) {
-        break;
-      } else {
+    for (auto it = buf.rkeys().rbegin(); it != buf.rkeys().rend(); ++it) {
+      if (it->devId >= 0) {
+        serde::serialize(it->devId, out);
+        serde::serialize(it->rkey, out);
         ++len;
       }
-    }
-
-    for (int8_t i = len - 1; i >= 0; --i) {
-      serde::serialize(buf.rkeys()[i].devId, out);
-      serde::serialize(buf.rkeys()[i].rkey, out);
     }
     serde::serialize(len, out);
 
@@ -450,17 +424,27 @@ struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(addr, in));
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(size, in));
 
-    int8_t len;
+    uint8_t len;
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(len, in));
+    if (UNLIKELY(addr > UINT64_MAX - size)) {
+      return makeError(StatusCode::kDataCorruption,
+                       fmt::format("RDMARemoteBuf addr {:#x} + size {} overflows", addr, size));
+    }
 
-    auto rkeys = buf.rkeys();
-    for (auto &rkey : rkeys) {
-      if (len-- > 0) {
-        RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey.rkey, in));
-        RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey.devId, in));
-      } else {
-        rkey.devId = -1;
+    auto rkeys = net::RDMARemoteBuf().rkeys();
+    if (UNLIKELY(len > rkeys.size())) {
+      return makeError(StatusCode::kDataCorruption,
+                       fmt::format("RDMARemoteBuf rkey count {} exceeds max {}", len, rkeys.size()));
+    }
+    for (uint8_t i = 0; i < len; ++i) {
+      uint32_t rkey;
+      int devId;
+      RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey, in));
+      RETURN_AND_LOG_ON_ERROR(serde::deserialize(devId, in));
+      if (UNLIKELY(devId < 0 || devId >= (int)rkeys.size() || rkeys[devId].devId >= 0)) {
+        return makeError(StatusCode::kDataCorruption, fmt::format("RDMARemoteBuf invalid/duplicate devId {}", devId));
       }
+      rkeys[devId] = {rkey, devId};
     }
     buf = net::RDMARemoteBuf(addr, size, rkeys);
     return Void{};
@@ -478,8 +462,8 @@ struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
       out.arrayBegin();
       {
         for (auto &rkey : buf.rkeys()) {
-          if (rkey.devId == -1) {
-            break;
+          if (rkey.devId < 0) {
+            continue;
           }
 
           auto start = out.tableBegin(false);

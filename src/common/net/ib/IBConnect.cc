@@ -224,7 +224,8 @@ static bool checkDeviceMatch(const IBDeviceInfo::PortInfo &remotePort,
 void IBQueryRsp::findMatchDevices(const std::string &describe,
                                   std::vector<IBQueryRsp::Match> &ibMatches,
                                   std::vector<IBQueryRsp::Match> &roceMatches,
-                                  bool checkZone) {
+                                  bool checkZone,
+                                  int8_t preferredIbDevId /* = -1 */) {
   for (const auto &remote : devices) {
     for (const auto &remotePort : remote.ports) {
       if (remotePort.link_layer != IBV_LINK_LAYER_INFINIBAND && remotePort.link_layer != IBV_LINK_LAYER_ETHERNET) {
@@ -232,6 +233,9 @@ void IBQueryRsp::findMatchDevices(const std::string &describe,
         continue;
       }
       for (const auto &local : IBDevice::all()) {
+        if (preferredIbDevId >= 0 && local->id() != static_cast<uint8_t>(preferredIbDevId)) {
+          continue;
+        }
         for (const auto &[localPortNum, localPort] : local->ports()) {
           std::set<std::string> zones;
           if (!checkDeviceMatch(remotePort, *local, localPort, localPortNum, zones)) {
@@ -259,7 +263,9 @@ void IBQueryRsp::findMatchDevices(const std::string &describe,
   }
 }
 
-Result<IBQueryRsp::Match> IBQueryRsp::selectDevice(const std::string &describe, uint64_t counter) {
+Result<IBQueryRsp::Match> IBQueryRsp::selectDevice(const std::string &describe,
+                                                   uint64_t counter,
+                                                   int8_t preferredIbDevId /* = -1 */) {
   if (devices.empty()) {
     XLOGF(ERR, "IBSocket {} peer doesn't have active port", describe);
     return makeError(RPCCode::kIBDeviceNotFound, fmt::format("IBSocket {} peer doesn't have active port", describe));
@@ -276,7 +282,7 @@ Result<IBQueryRsp::Match> IBQueryRsp::selectDevice(const std::string &describe, 
 
     std::vector<Match> ibMatches;
     std::vector<Match> roceMatches;
-    findMatchDevices(describe, ibMatches, roceMatches, checkZone);
+    findMatchDevices(describe, ibMatches, roceMatches, checkZone, preferredIbDevId);
 
     std::vector<Match> allMatches;
     allMatches.insert(allMatches.end(), ibMatches.begin(), ibMatches.end());
@@ -292,7 +298,10 @@ Result<IBQueryRsp::Match> IBQueryRsp::selectDevice(const std::string &describe, 
     }
   }
 
-  XLOGF(ERR, "IBSocket {} can't find match device to connect.", describe);
+  XLOGF(ERR,
+        "IBSocket {} can't find match device to connect (preferredIbDevId {}).",
+        describe,
+        preferredIbDevId);
   return makeError(RPCCode::kIBDeviceNotFound, "No match device to connect");
 }
 
@@ -335,7 +344,7 @@ Result<Void> IBSocket::checkPort() const {
 
 static folly::ConcurrentHashMap<Address, RelativeTime> lastLogErrorTime;
 
-CoTryTask<void> IBSocket::connect(serde::ClientContext &ctx, Duration timeout) {
+CoTryTask<void> IBSocket::connect(serde::ClientContext &ctx, Duration timeout, int8_t preferredIbDevId /* = -1 */) {
   auto begin = SteadyClock::now();
   connecting.addSample(1);
   SCOPE_EXIT {
@@ -381,7 +390,7 @@ CoTryTask<void> IBSocket::connect(serde::ClientContext &ctx, Duration timeout) {
       guard->insert({addr, cnt});
     }
   }
-  auto match = queryRsp->selectDevice(describe(), cnt);
+  auto match = queryRsp->selectDevice(describe(), cnt, preferredIbDevId);
   CO_RETURN_ON_ERROR(match);
   XLOGF(INFO, "IBSocket {} connect with dev {}", describe(), match->describe());
 

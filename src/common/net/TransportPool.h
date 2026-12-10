@@ -1,9 +1,14 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <folly/Likely.h>
 #include <folly/ThreadLocal.h>
+#include <map>
+#include <vector>
 
 #include "common/net/Transport.h"
+#include "common/net/ib/IBDevice.h"
 #include "common/utils/RobinHood.h"
 #include "common/utils/Shards.h"
 
@@ -11,16 +16,23 @@ namespace hf3fs::net {
 
 class IOWorker;
 
-// A set of transports to same address for load balance.
+// A set of transports to same address for load balance, partitioned by optional PCIe-affine IB device id.
 class TransportSet {
  public:
   static constexpr uint32_t kDefaultMaxConnections = 1;
+  static constexpr size_t kNumDevSlots = IBDevice::kMaxDeviceCnt + 1;
 
-  // return a transport randomly.
-  TransportPtr acquire(uint32_t idx);
+  TransportSet() = default;
+  TransportSet(TransportSet &&other) noexcept;
+  TransportSet &operator=(TransportSet &&other) noexcept;
+  TransportSet(const TransportSet &) = delete;
+  TransportSet &operator=(const TransportSet &) = delete;
+
+  // return a transport for the given connection slot and preferred IB device (-1 for any/host).
+  TransportPtr acquire(uint32_t idx, int8_t preferredIbDevId = -1);
 
   // add a new transport to this set.
-  void add(TransportPtr tr, uint32_t idx);
+  void add(TransportPtr tr, uint32_t idx, int8_t preferredIbDevId = -1);
 
   // remove a transport from this set.
   bool remove(TransportPtr tr);
@@ -35,21 +47,35 @@ class TransportSet {
   uint32_t dropAll();
 
  protected:
-  using TransportMap = std::map<TransportPtr, uint32_t>;
+  struct SlotRef {
+    int8_t preferredIbDevId = -1;
+    uint32_t idx = 0;
+  };
+  using TransportMap = std::map<TransportPtr, SlotRef>;
 
-  void ensureSize(uint32_t idx);
+  static size_t devSlot(int8_t preferredIbDevId) {
+    if (preferredIbDevId >= 0 && preferredIbDevId < static_cast<int8_t>(IBDevice::kMaxDeviceCnt)) {
+      return static_cast<size_t>(preferredIbDevId) + 1;
+    }
+    return 0;
+  }
+
+  void ensureSize(size_t slot, uint32_t idx);
 
   TransportMap::iterator erase(TransportMap::iterator it);
 
  private:
   TransportMap transports_{};
-  std::vector<TransportMap::iterator> idxToTransport_{kDefaultMaxConnections, transports_.end()};
+  std::array<std::vector<TransportMap::iterator>, kNumDevSlots> idxToTransportByDev_{};
 };
 
 struct TransportCacheKey {
   Address addr;
   uint32_t idx;
-  bool operator==(const TransportCacheKey &o) const { return addr == o.addr && idx == o.idx; }
+  int8_t preferredIbDevId = -1;
+  bool operator==(const TransportCacheKey &o) const {
+    return addr == o.addr && idx == o.idx && preferredIbDevId == o.preferredIbDevId;
+  }
 };
 
 }  // namespace hf3fs::net
@@ -57,7 +83,10 @@ struct TransportCacheKey {
 template <>
 struct std::hash<hf3fs::net::TransportCacheKey> {
   auto operator()(const hf3fs::net::TransportCacheKey &key) const {
-    return std::hash<hf3fs::net::Address>{}(key.addr) ^ key.idx;
+    size_t h = std::hash<hf3fs::net::Address>{}(key.addr);
+    h ^= static_cast<size_t>(key.idx) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    h ^= static_cast<size_t>(static_cast<uint8_t>(key.preferredIbDevId)) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    return h;
   }
 };
 
@@ -82,7 +111,7 @@ class TransportPool {
 
   // get the transport corresponding to the specified address. [thread-safe]
   // the bool value in pair indicates whether connecting is required.
-  std::pair<TransportPtr, bool> get(Address addr, IOWorker &io_worker);
+  std::pair<TransportPtr, bool> get(Address addr, IOWorker &io_worker, int8_t preferredIbDevId = -1);
 
   // drop all connections.
   void dropConnections(bool dropAll = true, bool dropIncome = false);

@@ -5,8 +5,12 @@ extern "C" {
 #endif
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <time.h>
+
+struct timespec;
 
 #define HF3FS_SUPER_MAGIC 0x8f3f5fff  // hf3fs fff
 
@@ -71,7 +75,7 @@ int hf3fs_extract_mount_point(char *hf3fs_mount_point, int size, const char *pat
 // numa: NUMA node hint for host memory allocation
 //   >= 0: allocate on specified NUMA node
 //   < 0: no NUMA binding (e.g., -1)
-// For device memory (GPU etc.), use hf3fs_iovcreate_device() instead.
+// For CUDA device memory (GDR), use hf3fs_iov_register() instead.
 int hf3fs_iovcreate(struct hf3fs_iov *iov, const char *hf3fs_mount_point, size_t size, size_t block_size, int numa);
 int hf3fs_iovopen(struct hf3fs_iov *iov,
                   const uint8_t id[16],
@@ -79,10 +83,10 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
                   size_t size,
                   size_t block_size,
                   int numa);
-// GPU publication unlink failures are logged; the handle remains registered so
-// hf3fs_iovunlink() or hf3fs_iovdestroy() can retry cleanup.
+// Unlinks host shared memory backing the IOV (no-op for registered CUDA device IOVs).
 void hf3fs_iovunlink(struct hf3fs_iov *iov);
-// iov ptr itself will not be freed
+// iov ptr itself will not be freed.
+// For CUDA device IOVs registered via hf3fs_iov_register(), transparently calls hf3fs_iov_unregister().
 void hf3fs_iovdestroy(struct hf3fs_iov *iov);
 
 // the iovalloc is actually creating a shm and symlink into a virtual dir in hf3fs
@@ -90,7 +94,7 @@ void hf3fs_iovdestroy(struct hf3fs_iov *iov);
 // iov ptr itself should be allocated by caller
 // the wrapped iov cannot be destroyed by hf3fs_iovdestroy()
 // the underlying base ptr should not be unmapped when the iov (or its corresponding ior) is still being used
-// For device memory, use hf3fs_iovwrap_device() instead.
+// For CUDA device memory (GDR), use hf3fs_iov_register() instead.
 int hf3fs_iovwrap(struct hf3fs_iov *iov,
                   void *base,
                   const uint8_t id[16],
@@ -98,49 +102,6 @@ int hf3fs_iovwrap(struct hf3fs_iov *iov,
                   size_t size,
                   size_t block_size,
                   int numa);
-
-// Device memory IOV creation (e.g., GPU via GDR)
-// device_id: accelerator device index (0, 1, 2, ...)
-// Returns -ENOTSUP if CUDA/GDR support or local CUDA IPC is unavailable;
-// this API never falls back to host memory.
-// A successful CUDA capability check does not guarantee RDMA registration;
-// successful FUSE publication is the final per-IOV registration result.
-// GDR v2 does not support block partitioning; block_size must be 0.
-int hf3fs_iovcreate_device(struct hf3fs_iov *iov,
-                           const char *hf3fs_mount_point,
-                           size_t size,
-                           size_t block_size,
-                           int device_id);
-
-#ifdef HF3FS_ENABLE_GDR
-// Open an existing device memory IOV by UUID (cross-process reopen)
-// The importer borrows the publisher's publication; destroy closes only the
-// importer's CUDA IPC mapping and does not unlink the publication.
-// Returns -ENOTSUP when local CUDA IPC is not available.
-// GDR v2 does not support block partitioning; block_size must be 0.
-// Only declared when HF3FS_ENABLE_GDR is defined at compile time.
-int hf3fs_iovopen_device(struct hf3fs_iov *iov,
-                         const uint8_t id[16],
-                         const char *hf3fs_mount_point,
-                         size_t size,
-                         size_t block_size,
-                         int device_id);
-
-// Wrap externally-allocated device memory as IOV
-// device_ptr may point to a subrange of a CUDA allocation and must remain valid
-// until the publication and all importers are gone. CUDA IPC shares the entire
-// underlying allocation even when only this subrange is published.
-// Returns -ENOTSUP when local CUDA IPC is not available.
-// GDR v2 does not support block partitioning; block_size must be 0.
-// Only declared when HF3FS_ENABLE_GDR is defined at compile time.
-int hf3fs_iovwrap_device(struct hf3fs_iov *iov,
-                         void *device_ptr,
-                         const uint8_t id[16],
-                         const char *hf3fs_mount_point,
-                         size_t size,
-                         size_t block_size,
-                         int device_id);
-#endif
 
 // calculate required memory size with wanted entries
 // the calculated size can be used to create the underlying iov
@@ -219,21 +180,65 @@ int hf3fs_wait_for_ios(const struct hf3fs_ior *ior,
 int hf3fs_hardlink(const char *target, const char *link_name);
 int hf3fs_punchhole(int fd, int n, const size_t *start, const size_t *end, size_t flags);
 
+// -----------------------------------------------------------------------------
+// GPU Direct RDMA (GDR) via Linux DMA-BUF
+//
+// Synchronization contract:
+// - Reads: 3FS guarantees GPU HBM visibility by the time hf3fs_wait_for_ios()
+//   returns the CQE (no user GPU synchronization is needed before consuming
+//   read data on any CUDA stream).
+// - Writes: the caller MUST synchronize its producer CUDA stream
+//   (e.g., cudaStreamSynchronize() or cudaEventSynchronize()) before calling
+//   hf3fs_prep_io() / hf3fs_submit_ios().
+// -----------------------------------------------------------------------------
+
 enum hf3fs_mem_type {
   HF3FS_MEM_HOST = 0,
-  HF3FS_MEM_DEVICE = 1,
-  HF3FS_MEM_MANAGED = 2,
+  HF3FS_MEM_CUDA = 1,
 };
 
-// Reports application-local CUDA IPC/device capability only. It does not prove
-// that FUSE can import the allocation or register an RDMA MR; successful
-// create/wrap publication is the final per-IOV result.
-bool hf3fs_gdr_available(void);
-// Returns the number of locally visible CUDA devices; it does not probe FUSE RDMA registration.
-int hf3fs_gdr_device_count(void);
+#define HF3FS_IOV_REG_ALLOW_RELAXED_ORDERING (1ULL << 0)
+
+struct hf3fs_iov_reg_opts {
+  uint32_t struct_size;
+  uint32_t mem_type;
+  uint64_t flags;
+  const char *mount_point;
+  void *ptr;
+  size_t size;
+};
+
+struct hf3fs_gdr_caps {
+  uint32_t struct_size;
+  bool supported;
+  uint32_t alignment;
+  uint32_t affine_nic_count;
+  uint64_t max_reg_bytes;
+};
+
+// Probes end-to-end DMA-BUF GDR capability for cuda_device_id on hf3fs_mount_point
+// without creating a CUDA context.
+// Caller must set out_caps->struct_size = sizeof(*out_caps).
+// Returns 0 on success (check out_caps->supported), or -errno on error.
+int hf3fs_gdr_probe(const char *hf3fs_mount_point, int cuda_device_id, struct hf3fs_gdr_caps *out_caps);
+
+// Registers externally owned CUDA device memory (supports cudaMalloc, CUDA VMM /
+// PyTorch expandable_segments, and sub-allocations) via Linux dma-buf FD over UDS.
+// Caller must set opts->struct_size = sizeof(*opts) and opts->mem_type = HF3FS_MEM_CUDA.
+// Managed memory (Unified Memory) is rejected with -EINVAL.
+// Never falls back to host memory; auto-generates iov->id on success.
+// Returns 0 on success, or -errno on error.
+int hf3fs_iov_register(struct hf3fs_iov *iov, const struct hf3fs_iov_reg_opts *opts);
+
+// Unregisters a CUDA device IOV from FUSE, waits synchronously for all in-flight
+// I/Os to drain and ibv_dereg_mr() to complete before returning 0, after which
+// the caller may safely cudaFree() the underlying allocation.
+// hf3fs_iovdestroy() also transparently unregisters registered device IOVs.
+// Returns 0 on success, or -errno on error.
+int hf3fs_iov_unregister(struct hf3fs_iov *iov);
+
+// Returns HF3FS_MEM_CUDA for a registered CUDA device IOV, or HF3FS_MEM_HOST otherwise.
 enum hf3fs_mem_type hf3fs_iov_mem_type(const struct hf3fs_iov *iov);
-int hf3fs_iov_device_id(const struct hf3fs_iov *iov);
-int hf3fs_iovsync(const struct hf3fs_iov *iov, int direction);
 
 #ifdef __cplusplus
 }

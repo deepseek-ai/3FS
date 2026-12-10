@@ -1,4 +1,6 @@
 #include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
@@ -23,6 +25,19 @@ struct Hf3fsIovWithRes : public hf3fs_iov {
   std::shared_ptr<Hf3fsIovWithRes> base_iov;
   ssize_t result = 0;
   py::object userdata;
+  bool is_device = false;
+  bool owns_device_reg = false;
+
+  Hf3fsIovWithRes() : hf3fs_iov{} {}
+  Hf3fsIovWithRes(const Hf3fsIovWithRes &) = delete;
+  Hf3fsIovWithRes &operator=(const Hf3fsIovWithRes &) = delete;
+
+  ~Hf3fsIovWithRes() {
+    if (owns_device_reg) {
+      owns_device_reg = false;
+      hf3fs_iov_unregister(this);
+    }
+  }
 };
 
 struct Hf3fsIorWithIovs : public hf3fs_ior {
@@ -108,6 +123,43 @@ PYBIND11_MODULE(hf3fs_py_usrbio, m) {
       py::arg("target"),
       py::arg("link_name"));
 
+  m.attr("IOV_REG_ALLOW_RELAXED_ORDERING") = py::int_(HF3FS_IOV_REG_ALLOW_RELAXED_ORDERING);
+
+  m.def(
+      "gdr_probe",
+      [](const std::string &hf3fs_mount_point, int cuda_device_id) {
+        struct hf3fs_gdr_caps caps{};
+        caps.struct_size = sizeof(caps);
+
+        int res = 0;
+        {
+          py::gil_scoped_release gr;
+          res = hf3fs_gdr_probe(hf3fs_mount_point.c_str(), cuda_device_id, &caps);
+        }
+        if (res < 0) {
+          throw OSException{-res};
+        }
+
+        py::dict out;
+        out["supported"] = caps.supported;
+        out["alignment"] = caps.alignment;
+        out["affine_nic_count"] = caps.affine_nic_count;
+        out["max_reg_bytes"] = caps.max_reg_bytes;
+        return out;
+      },
+      py::arg("hf3fs_mount_point"),
+      py::arg("cuda_device_id") = 0,
+      R"(
+        Probe end-to-end GPU Direct RDMA (DMA-BUF) capability for a mount point and CUDA device.
+
+        Args:
+          hf3fs_mount_point: 3FS mount point path
+          cuda_device_id: CUDA device ordinal (default 0)
+
+        Returns:
+          dict with keys: supported, alignment, affine_nic_count, max_reg_bytes
+      )");
+
   py::class_<Hf3fsIovWithRes, std::shared_ptr<struct Hf3fsIovWithRes>>(m,
                                                                        "iovec",
                                                                        py::buffer_protocol(),
@@ -115,8 +167,73 @@ PYBIND11_MODULE(hf3fs_py_usrbio, m) {
     用于 usrbio 读写的共享内存，支持从给定的 Python SharedMemory 对象构建，支持 buffer protocol，支持绑定 numa
   )")
       .def_buffer([](const Hf3fsIovWithRes &iov) -> py::buffer_info {
+        if (iov.is_device) {
+          throw std::runtime_error("cannot access CUDA device iovec via host buffer protocol");
+        }
         return py::buffer_info(iov.base, 1, py::format_descriptor<uint8_t>::format(), 1, {iov.size}, {1});
       })
+      .def_static(
+          "from_device_ptr",
+          [](uintptr_t ptr, size_t size, const std::string &hf3fs_mount_point, uint64_t flags) {
+            auto iov = std::make_shared<struct Hf3fsIovWithRes>();
+            struct hf3fs_iov_reg_opts opts{};
+            opts.struct_size = sizeof(opts);
+            opts.mem_type = HF3FS_MEM_CUDA;
+            opts.flags = flags;
+            opts.mount_point = hf3fs_mount_point.c_str();
+            opts.ptr = reinterpret_cast<void *>(ptr);
+            opts.size = size;
+
+            int res = 0;
+            {
+              py::gil_scoped_release gr;
+              res = hf3fs_iov_register(iov.get(), &opts);
+            }
+            if (res < 0) {
+              throw OSException{-res};
+            }
+
+            iov->is_device = true;
+            iov->owns_device_reg = true;
+            return iov;
+          },
+          py::arg("ptr"),
+          py::arg("size"),
+          py::arg("hf3fs_mount_point"),
+          py::arg("flags") = 0,
+          R"(
+            Register externally owned CUDA device memory for GPU Direct RDMA via DMA-BUF.
+
+            Args:
+              ptr: CUDA device pointer as integer
+              size: Region size in bytes
+              hf3fs_mount_point: 3FS mount point path
+              flags: Optional registration flags (e.g. IOV_REG_ALLOW_RELAXED_ORDERING)
+          )")
+      .def(
+          "unregister",
+          [](const std::shared_ptr<Hf3fsIovWithRes> &self) {
+            if (!self->owns_device_reg) {
+              return;
+            }
+            self->owns_device_reg = false;
+            int res = 0;
+            {
+              py::gil_scoped_release gr;
+              res = hf3fs_iov_unregister(self.get());
+            }
+            if (res < 0) {
+              throw OSException{-res};
+            }
+          },
+          R"(
+            Unregister a CUDA device iovec from FUSE, waiting for in-flight I/Os to drain.
+          )")
+      .def_readonly("is_device", &Hf3fsIovWithRes::is_device)
+      .def_property_readonly("data_ptr",
+                             [](const std::shared_ptr<Hf3fsIovWithRes> &self) -> uintptr_t {
+                               return reinterpret_cast<uintptr_t>(self->base);
+                             })
       .def(py::init([](py::buffer base,
                        std::string_view id,
                        const char *hf3fs_mount_point,
@@ -150,6 +267,9 @@ PYBIND11_MODULE(hf3fs_py_usrbio, m) {
       .def(
           "slice_by",
           [](const std::shared_ptr<Hf3fsIovWithRes> &self, py::buffer buf) {
+            if (self->is_device) {
+              throw std::runtime_error("cannot slice CUDA device iovec with a host buffer; use iov[start:stop]");
+            }
             auto bufInfo = buf.request(true);
             auto ptr = (uint8_t *)bufInfo.ptr;
             auto bs = bufInfo.itemsize * (uint64_t)bufInfo.size;
@@ -198,6 +318,8 @@ PYBIND11_MODULE(hf3fs_py_usrbio, m) {
              iov->size = slicelength;
              iov->block_size = self->block_size;
              iov->numa = self->numa;
+             iov->is_device = self->is_device;
+             iov->owns_device_reg = false;
 
              memcpy(iov->id, self->id, sizeof(self->id));
              strcpy(iov->mount_point, self->mount_point);

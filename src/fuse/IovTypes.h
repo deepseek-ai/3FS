@@ -1,33 +1,27 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
+#include <memory>
 #include <variant>
 
-#include "common/utils/Uuid.h"
+#include "client/storage/StorageClient.h"
 #include "lib/common/Shm.h"
-#ifdef HF3FS_ENABLE_GDR
-#include "lib/common/GpuShm.h"
-#endif
 
 namespace hf3fs::fuse {
 
-#ifdef HF3FS_ENABLE_GDR
-using IoBufForIO = std::variant<lib::ShmBufForIO, lib::GpuShmBufForIO>;
+// Offset view into a GDR-registered GPU IOV. Holding it keeps the MR alive until the IO finishes.
+struct GpuBufForIO {
+  std::shared_ptr<storage::client::IOBuffer> buf;
+  size_t off = 0;
 
-inline uint8_t *ioBufPtr(const IoBufForIO &buf) {
-  return std::visit([](const auto &b) -> uint8_t * { return b.ptr(); }, buf);
-}
-#else
-using IoBufForIO = lib::ShmBufForIO;
-
-inline uint8_t *ioBufPtr(const IoBufForIO &buf) { return buf.ptr(); }
-#endif
-
-struct IovLookupRequest {
-  Uuid id;
-  size_t offset;
-  size_t length;
+  uint8_t *ptr() const { return buf ? buf->dataAtOffset(off) : nullptr; }
+  Result<storage::client::IOBuffer *> memh(size_t len) const {
+    if (!buf || off > buf->size() || len > buf->size() - off) {
+      return makeError(StatusCode::kInvalidArg, "invalid GPU buf off and/or io len");
+    }
+    return buf.get();
+  }
 };
+
+using IoBufForIO = std::variant<lib::ShmBufForIO, GpuBufForIO>;
 
 }  // namespace hf3fs::fuse

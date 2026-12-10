@@ -1,6 +1,5 @@
 #include "FuseClients.h"
 
-#include <cstring>
 #include <folly/Random.h>
 #include <folly/ScopeGuard.h>
 #include <folly/executors/IOThreadPoolExecutor.h>
@@ -14,6 +13,7 @@
 
 #include "common/app/ApplicationBase.h"
 #include "common/monitor/Recorder.h"
+#include "common/net/ib/IBDevice.h"
 #include "common/utils/BackgroundRunner.h"
 #include "common/utils/Coroutine.h"
 #include "common/utils/Duration.h"
@@ -45,23 +45,6 @@ Result<Void> establishClientSession(client::IMgmtdClientForClient &mgmtdClient) 
   }());
 }
 }  // namespace
-
-void detail::lookupIovBuffers(const IovTable &iovs,
-                              std::vector<Result<IoBufForIO>> &output,
-                              meta::Uid requester,
-                              const IoArgs *args,
-                              const IoSqe *sqes,
-                              int count) {
-  std::vector<IovLookupRequest> requests;
-  requests.reserve(count);
-  for (int i = 0; i < count; ++i) {
-    const auto &arg = args[sqes[i].index];
-    Uuid id;
-    memcpy(id.data, arg.bufId, sizeof(id.data));
-    requests.push_back(IovLookupRequest{id, arg.bufOff, arg.ioLen});
-  }
-  iovs.lookupBufs(output, requests, requester);
-}
 
 FuseClients::~FuseClients() { stop(); }
 
@@ -190,6 +173,40 @@ Result<Void> FuseClients::init(const flat::AppInfo &appInfo,
       std::make_unique<folly::IOThreadPoolExecutor>(fuseConfig.notify_inval_threads(),
                                                     std::make_shared<folly::NamedThreadFactory>("NotifyInvalThread"));
 
+  if (fuseConfig.gdr().enable()) {
+    const bool explicitSockPath = !fuseConfig.gdr().sock_path().empty();
+    std::string gdrSockPath = explicitSockPath ? fuseConfig.gdr().sock_path()
+                                               : fmt::format("/tmp/hf3fs-gdr-{:016x}.sock",
+                                                             std::hash<std::string>{}(fuseMountpoint.native()));
+
+    GdrServer::Config gdrCfg;
+    gdrCfg.sockPath = std::move(gdrSockPath);
+    gdrCfg.sockMode = static_cast<mode_t>(fuseConfig.gdr().sock_mode());
+    gdrCfg.maxIovsPerUid = fuseConfig.gdr().max_iovs_per_uid();
+    gdrCfg.maxBytesPerUid = fuseConfig.gdr().max_bytes_per_uid();
+    gdrCfg.maxRegBytes = fuseConfig.gdr().max_reg_bytes();
+    gdrCfg.allowRelaxedOrdering = fuseConfig.gdr().allow_relaxed_ordering();
+    if (net::IBManager::initialized()) {
+      gdrCfg.maxPcieTier = net::IBManager::instance().config().gdr_max_pcie_tier();
+      gdrCfg.allowRelaxedOrdering =
+          gdrCfg.allowRelaxedOrdering && net::IBManager::instance().config().gdr_allow_relaxed_ordering();
+    }
+
+    auto srv = std::make_unique<GdrServer>();
+    auto startRes = srv->start(gdrCfg, iovs);
+    if (!startRes) {
+      if (explicitSockPath) {
+        RETURN_ERROR(startRes);
+      }
+      XLOGF(WARN,
+            "Failed to start GDR server at default socket {}: {}; continuing with GDR disabled",
+            gdrCfg.sockPath,
+            startRes.error());
+    } else {
+      gdrServer = std::move(srv);
+    }
+  }
+
   return Void{};
 }
 
@@ -217,23 +234,26 @@ void FuseClients::stop() {
   }
   if (metaClient) {
     metaClient->stop();
-    metaClient.reset();
-  }
-  if (storageClient) {
-    storageClient->stop();
-    storageClient.reset();
   }
   if (mgmtdClient) {
     folly::coro::blockingWait(mgmtdClient->stop());
-    mgmtdClient.reset();
+  }
+  if (storageClient) {
+    storageClient->stop();
   }
   if (client) {
+    // Drain all ioRingWorker coroutines before stopping GdrServer, clearing GPU IOVs, or resetting clients.
     client->stopAndJoin();
     client.reset();
   }
-#ifdef HF3FS_ENABLE_GDR
+  if (gdrServer) {
+    gdrServer->stop();
+    gdrServer.reset();
+  }
   iovs.clearGpuIovs();
-#endif
+  metaClient.reset();
+  storageClient.reset();
+  mgmtdClient.reset();
 }
 
 CoTask<void> FuseClients::ioRingWorker(int i, int ths) {
@@ -296,29 +316,36 @@ CoTask<void> FuseClients::ioRingWorker(int i, int ths) {
       }
 
       while (true) {
-        auto lookupFiles =
-            [this](std::vector<std::shared_ptr<RcInode>> &ins, const IoArgs *args, const IoSqe *sqes, int sqec) {
-              auto lastIid = 0ull;
+        auto lookupFiles = [this](std::vector<std::shared_ptr<RcInode>> &ins,
+                                  const IoArgs *args,
+                                  const IoSqe *sqes,
+                                  int sqec,
+                                  int maxEntries) {
+          auto lastIid = 0ull;
+          std::shared_ptr<RcInode> last;
 
-              std::lock_guard lock(inodesMutex);
-              for (int i = 0; i < sqec; ++i) {
-                auto idn = args[sqes[i].index].fileIid;
-                if (i && idn == lastIid) {
-                  ins.emplace_back(ins.back());
-                  continue;
-                }
-
-                lastIid = idn;
-                auto iid = meta::InodeId(idn);
-                auto it = inodes.find(iid);
-                ins.push_back(it == inodes.end() ? (std::shared_ptr<RcInode>()) : it->second);
-              }
-            };
+          std::lock_guard lock(inodesMutex);
+          for (int i = 0; i < sqec; ++i) {
+            auto idx = sqes[i].index;
+            if (idx < 0 || idx >= maxEntries) {
+              ins.emplace_back();
+              continue;
+            }
+            auto idn = args[idx].fileIid;
+            if (!last || idn != lastIid) {
+              auto it = inodes.find(meta::InodeId(idn));
+              last = it == inodes.end() ? nullptr : it->second;
+              lastIid = idn;
+            }
+            ins.push_back(last);
+          }
+        };
         auto lookupBufs = [this, requester = job.ior->userInfo().uid](std::vector<Result<IoBufForIO>> &bufs,
                                                                       const IoArgs *args,
                                                                       const IoSqe *sqe,
-                                                                      int sqec) {
-          detail::lookupIovBuffers(iovs, bufs, requester, args, sqe, sqec);
+                                                                      int sqec,
+                                                                      int maxEntries) {
+          iovs.lookupBufs(bufs, args, sqe, sqec, maxEntries, requester);
         };
 
         co_await job.ior->process(job.sqeProcTail,

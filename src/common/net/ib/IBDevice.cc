@@ -612,6 +612,29 @@ ibv_mr *IBDevice::regMemory(void *addr, size_t length, int access) const {
   return mr;
 }
 
+ibv_mr *IBDevice::regDmabufMemory(uint64_t offset, size_t length, uint64_t iova, int fd, int access) const {
+#ifdef HF3FS_HAVE_IBV_REG_DMABUF_MR
+  auto begin = SteadyClock::now();
+  auto *mr = ibv_reg_dmabuf_mr(pd_.get(), offset, length, iova, fd, access);
+  if (UNLIKELY(!mr)) {
+    int err = errno;
+    XLOGF(CRITICAL, "IBDevice {} failed to reg_dmabuf_mr, fd {}, length {}, errno {}", name(), fd, length, err);
+    mrError.addSample(1, {{"instance", name()}, {"tag", folly::to<std::string>(err)}});
+    errno = err;
+    return nullptr;
+  }
+  auto tag = monitor::TagSet{{"instance", name()}};
+  mrcnt.addSample(1, tag);
+  mrSize.addSample(length, tag);
+  mrLatency.addSample(SteadyClock::now() - begin, tag);
+  return mr;
+#else
+  (void)offset, (void)length, (void)iova, (void)fd, (void)access;
+  errno = ENOTSUP;
+  return nullptr;
+#endif
+}
+
 int IBDevice::deregMemory(ibv_mr *mr) const {
   auto length = mr ? mr->length : 0;
   auto ret = ibv_dereg_mr(mr);
@@ -761,7 +784,7 @@ Result<Void> IBManager::startImpl(IBConfig config) {
   static bool forkInited = false;
   if (!forkInited && config.fork_safe()) {
     auto ret = ibv_fork_init();
-    if (ret < 0) {
+    if (ret != 0) {
       auto msg = fmt::format("ibv_fork_init failed {}", ret);
       XLOG(CRITICAL, msg);
       return makeError(RPCCode::kIBInitFailed, msg);
@@ -831,6 +854,8 @@ void IBManager::reset() {
     eventLoop_.reset();
   }
 
+  devEventHandlers_.clear();
+  devBgRunner_.reset();
   devices_.clear();
   zone2port_.clear();
 }

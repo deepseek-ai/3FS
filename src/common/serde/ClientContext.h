@@ -17,10 +17,12 @@ class ClientContext {
  public:
   ClientContext(net::IOWorker &ioWorker,
                 net::Address destAddr,
-                const folly::atomic_shared_ptr<const net::CoreRequestOptions> &options)
+                const folly::atomic_shared_ptr<const net::CoreRequestOptions> &options,
+                int8_t preferredIbDevId = -1)
       : connectionSource_(&ioWorker),
         destAddr_(destAddr),
-        options_(options) {}
+        options_(options),
+        preferredIbDevId_(preferredIbDevId) {}
 
   ClientContext(net::sync::ConnectionPool &connectionPool,
                 net::Address destAddr,
@@ -72,7 +74,9 @@ class ClientContext {
     writeItem->uuid = uuid;
     auto requestLength = writeItem->buf->length();
     if (LIKELY(std::holds_alternative<net::IOWorker *>(connectionSource_))) {
-      std::get<net::IOWorker *>(connectionSource_)->sendAsync(destAddr_, net::WriteList(std::move(writeItem)));
+      auto preferredIbDevId = options.preferredIbDevId.value_or(preferredIbDevId_);
+      std::get<net::IOWorker *>(connectionSource_)
+          ->sendAsync(destAddr_, net::WriteList(std::move(writeItem)), preferredIbDevId);
     } else if (std::holds_alternative<net::Transport *>(connectionSource_)) {
       std::get<net::Transport *>(connectionSource_)->send(net::WriteList(std::move(writeItem)));
     } else {
@@ -192,6 +196,7 @@ class ClientContext {
   }
 
   net::Address addr() const { return destAddr_; }
+  int8_t preferredIbDevId() const { return preferredIbDevId_; }
 
  private:
   static void reportMetrics(const monitor::TagSet &tags, Timestamp *ts, uint64_t requestSize, uint64_t responseSize);
@@ -199,6 +204,7 @@ class ClientContext {
   std::variant<net::IOWorker *, net::sync::ConnectionPool *, net::Transport *> connectionSource_;
   net::Address destAddr_{};
   const folly::atomic_shared_ptr<const net::CoreRequestOptions> &options_;
+  int8_t preferredIbDevId_ = -1;
 };
 
 }  // namespace hf3fs::serde

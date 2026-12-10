@@ -144,6 +144,7 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
                                                std::chrono::milliseconds timeout) {
   UpdateReq updateReq = req;
   updateReq.options.fromClient = false;
+  BITFLAGS_CLEAR(updateReq.featureFlags, FeatureFlags::SERVER_COMPUTE_CHECKSUM);
   updateReq.retryCount = retryCount;
   updateReq.payload.rdmabuf = rdmabuf;
   updateReq.payload.key.vChainId.chainVer = target.vChainId.chainVer;

@@ -34,6 +34,7 @@
 #include <fuse3/fuse_lowlevel.h>
 
 #include "FuseConfig.h"
+#include "GdrServer.h"
 #include "IoRing.h"
 #include "IovTable.h"
 #include "PioV.h"
@@ -176,17 +177,6 @@ struct DirEntryInodeVector {
         inodes(std::move(inodes)) {}
 };
 
-namespace detail {
-
-void lookupIovBuffers(const IovTable &iovs,
-                      std::vector<Result<IoBufForIO>> &output,
-                      meta::Uid requester,
-                      const IoArgs *args,
-                      const IoSqe *sqes,
-                      int count);
-
-}  // namespace detail
-
 struct FuseClients {
   FuseClients() = default;
   ~FuseClients();
@@ -236,6 +226,7 @@ struct FuseClients {
   std::atomic<std::chrono::nanoseconds> jitter;
 
   IovTable iovs;
+  std::unique_ptr<GdrServer> gdrServer;
   IoRingTable iors;
   std::vector<std::unique_ptr<BoundedQueue<IoRingJob>>> iojqs;  // job queues
   std::vector<std::jthread> ioWatches;

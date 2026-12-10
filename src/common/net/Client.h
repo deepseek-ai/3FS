@@ -52,8 +52,11 @@ class Client {
     tpg_.stopAndJoin();
   }
 
-  serde::ClientContext serdeCtx(Address serverAddr) {
-    return serde::ClientContext(ioWorker_, config_.force_use_tcp() ? serverAddr.tcp() : serverAddr, options_);
+  serde::ClientContext serdeCtx(Address serverAddr, int8_t preferredIbDevId = -1) {
+    return serde::ClientContext(ioWorker_,
+                                config_.force_use_tcp() ? serverAddr.tcp() : serverAddr,
+                                options_,
+                                preferredIbDevId);
   }
 
   auto &tpg() { return tpg_; }

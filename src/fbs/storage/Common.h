@@ -76,6 +76,7 @@ enum class FeatureFlags : uint32_t {
   SEND_DATA_INLINE = 4,
   ALLOW_READ_UNCOMMITTED = 8,
   SERVER_COMPUTE_CHECKSUM = 16,
+  GDR_READ_FLUSH = 32,  // server RDMA READs after data WRITEs so GPU memory is visible before the response
 };
 
 constexpr auto kAIOAlignSize = 4096ul;

@@ -17,7 +17,8 @@ CoTryTask<Rsp> callSerdeRpcMethod(hf3fs::net::Client &client,
                                   const Req &request,
                                   const net::UserRequestOptions *options,
                                   serde::Timestamp *timestamp) {
-  auto clientCtx = client.serdeCtx(address);
+  auto clientCtx =
+      client.serdeCtx(address, options && options->preferredIbDevId ? *options->preferredIbDevId : int8_t{-1});
 
   auto packedRsp = co_await rpcMethod(clientCtx, request, options, timestamp);
 

@@ -33,7 +33,7 @@ struct Hf3fsLibAliveness {
 
 static Hf3fsLibAliveness alive;
 
-extern "C" int hf3fs_ensure_iov_mount_fd_internal(const char *hf3fs_mount_point) {
+static int ensureIovMountFd(const char *hf3fs_mount_point) {
   if (!hf3fs_mount_point || !*hf3fs_mount_point) {
     return -EINVAL;
   }
@@ -173,7 +173,7 @@ int hf3fs_iovcreate_general(struct hf3fs_iov *iov,
                           is_io_ring && priority != 0 ? fmt::format(".p{}", priority < 0 ? 'h' : 'l') : std::string(),
                           is_io_ring ? fmt::format(".t{}", timeout) : std::string(),
                           is_io_ring && flags != 0 ? fmt::format(".f{:b}", flags) : std::string());
-  auto aliveResult = hf3fs_ensure_iov_mount_fd_internal(hf3fs_mount_point);
+  auto aliveResult = ensureIovMountFd(hf3fs_mount_point);
   if (aliveResult != 0) {
     XLOGF(ERR, "failed to hold iovs directory for mount '{}': {}", hf3fs_mount_point, strerror(-aliveResult));
     return aliveResult;
@@ -241,28 +241,7 @@ void hf3fs_iovdestroy_general(struct hf3fs_iov *iov,
 }
 
 int hf3fs_iovcreate(struct hf3fs_iov *iov, const char *hf3fs_mount_point, size_t size, size_t block_size, int numa) {
-  // numa < 0 means "don't bind to any NUMA node" (original semantics)
-  // For device memory, use hf3fs_iovcreate_device() instead
   return hf3fs_iovcreate_general(iov, hf3fs_mount_point, size, block_size, numa, false, true, 0);
-}
-
-int hf3fs_iovcreate_device(struct hf3fs_iov *iov,
-                           const char *hf3fs_mount_point,
-                           size_t size,
-                           size_t block_size,
-                           int device_id) {
-  if (block_size != 0) {
-    XLOGF(ERR, "device iov does not support block_size: {}", block_size);
-    return -EINVAL;
-  }
-#ifdef HF3FS_ENABLE_GDR
-  if (hf3fs_gdr_available()) {
-    XLOGF(DBG, "Using GDR path for device {}", device_id);
-    return hf3fs_iovcreate_gpu_internal(iov, hf3fs_mount_point, size, block_size, device_id);
-  }
-#endif
-  XLOGF(DBG, "CUDA/GDR is unavailable for device {}", device_id);
-  return -ENOTSUP;
 }
 
 int hf3fs_iovopen(struct hf3fs_iov *iov,
@@ -271,10 +250,6 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
                   size_t size,
                   size_t block_size,
                   int numa) {
-  // numa < 0 means "don't bind to any NUMA node" (original semantics)
-  // For device memory, use hf3fs_iovopen_device() instead
-
-  // Host memory path
   hf3fs::Uuid uuid;
   memcpy(uuid.data, id, sizeof(uuid.data));
 
@@ -326,52 +301,23 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
   return 0;
 }
 
-// Only compiled when HF3FS_ENABLE_GDR — matches header guard.
-#ifdef HF3FS_ENABLE_GDR
-int hf3fs_iovopen_device(struct hf3fs_iov *iov,
-                         const uint8_t id[16],
-                         const char *hf3fs_mount_point,
-                         size_t size,
-                         size_t block_size,
-                         int device_id) {
-  if (block_size != 0) {
-    XLOGF(ERR, "device iov does not support block_size: {}", block_size);
-    return -EINVAL;
-  }
-  if (hf3fs_gdr_available()) {
-    XLOGF(DBG, "Using GDR path for iovopen_device, device {}", device_id);
-    return hf3fs_iovopen_gpu_internal(iov, id, hf3fs_mount_point, size, block_size, device_id);
-  }
-  return -ENOTSUP;
-}
-#endif
-
 void hf3fs_iovunlink(struct hf3fs_iov *iov) {
-  if (!iov || !iov->iovh) {
+  if (!iov || !iov->iovh || hf3fs_iov_is_gdr_internal(iov)) {
     return;
   }
-
-#ifdef HF3FS_ENABLE_GDR
-  if (hf3fs_iov_is_gpu_internal(iov)) {
-    auto result = hf3fs_iovunlink_gpu_internal(iov);
-    if (result != 0) {
-      XLOGF(ERR, "failed to unlink GPU iov publication: {}", strerror(-result));
-    }
-    return;
-  }
-#endif
 
   auto *shm = static_cast<hf3fs::lib::ShmBuf *>(iov->iovh);
   shm->maybeUnlinkShm();
 }
 
 void hf3fs_iovdestroy(struct hf3fs_iov *iov) {
-#ifdef HF3FS_ENABLE_GDR
-  if (iov && hf3fs_iov_is_gpu_internal(iov)) {
-    hf3fs_iovdestroy_gpu_internal(iov);
+  if (hf3fs_iov_is_gdr_internal(iov)) {
+    auto rc = hf3fs_iov_unregister(iov);
+    if (rc != 0) {
+      XLOGF(WARN, "hf3fs_iovdestroy: hf3fs_iov_unregister failed: {}", strerror(-rc));
+    }
     return;
   }
-#endif
 
   hf3fs_iovdestroy_general(iov, false, true, 0);
 }
@@ -389,10 +335,6 @@ int hf3fs_iovwrap(struct hf3fs_iov *iov,
     return -EINVAL;
   }
 
-  // numa < 0 means "don't bind to any NUMA node" (original semantics)
-  // For device memory, use hf3fs_iovwrap_device() instead
-
-  // Host memory path
   if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
     XLOGF(ERR, "mount point too long '{}'", hf3fs_mount_point);
     return -EINVAL;
@@ -414,27 +356,6 @@ int hf3fs_iovwrap(struct hf3fs_iov *iov,
 
   return 0;
 }
-
-// Only compiled when HF3FS_ENABLE_GDR — matches header guard.
-#ifdef HF3FS_ENABLE_GDR
-int hf3fs_iovwrap_device(struct hf3fs_iov *iov,
-                         void *device_ptr,
-                         const uint8_t id[16],
-                         const char *hf3fs_mount_point,
-                         size_t size,
-                         size_t block_size,
-                         int device_id) {
-  if (block_size != 0) {
-    XLOGF(ERR, "device iov does not support block_size: {}", block_size);
-    return -EINVAL;
-  }
-  if (hf3fs_gdr_available()) {
-    XLOGF(DBG, "Using GDR path for iovwrap_device, device {}", device_id);
-    return hf3fs_iovwrap_gpu_internal(iov, device_ptr, id, hf3fs_mount_point, size, block_size, device_id);
-  }
-  return -ENOTSUP;
-}
-#endif
 
 struct Hf3fsIorHandle {
   std::unique_ptr<hf3fs::fuse::IoRing> ior;
@@ -932,38 +853,5 @@ int hf3fs_punchhole(int fd, int n, const size_t *start, const size_t *end, size_
 }
 
 enum hf3fs_mem_type hf3fs_iov_mem_type(const struct hf3fs_iov *iov) {
-  if (!iov) {
-    return HF3FS_MEM_HOST;
-  }
-#ifdef HF3FS_ENABLE_GDR
-  if (hf3fs_iov_is_gpu_internal(iov)) {
-    return HF3FS_MEM_DEVICE;
-  }
-#endif
-  return HF3FS_MEM_HOST;
-}
-
-int hf3fs_iov_device_id(const struct hf3fs_iov *iov) {
-  if (!iov) {
-    return -1;
-  }
-#ifdef HF3FS_ENABLE_GDR
-  if (hf3fs_iov_is_gpu_internal(iov)) {
-    return hf3fs_iov_gpu_device_internal(iov);
-  }
-#endif
-  return -1;
-}
-
-int hf3fs_iovsync(const struct hf3fs_iov *iov, int direction) {
-  if (!iov) {
-    return -EINVAL;
-  }
-#ifdef HF3FS_ENABLE_GDR
-  if (hf3fs_iov_is_gpu_internal(iov)) {
-    return hf3fs_iovsync_gpu_internal(iov, direction);
-  }
-#endif
-  (void)direction;
-  return 0;
+  return hf3fs_iov_is_gdr_internal(iov) ? HF3FS_MEM_CUDA : HF3FS_MEM_HOST;
 }

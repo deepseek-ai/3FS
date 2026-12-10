@@ -1,19 +1,22 @@
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <folly/Random.h>
 #include <folly/experimental/coro/BlockingWait.h>
 #include <folly/experimental/coro/GtestHelpers.h>
 #include <gtest/gtest.h>
-#include <limits>
 #include <map>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "SetupIB.h"
 #include "common/net/ib/IBDevice.h"
 #include "common/net/ib/RDMABuf.h"
+#include "common/serde/Serde.h"
 #include "common/utils/Coroutine.h"
 #include "gtest/gtest.h"
+#include "tests/GtestHelpers.h"
 
 namespace hf3fs::net {
 
@@ -82,13 +85,207 @@ TEST_F(TestRDMARemoteBuf, Subrange) {
   ASSERT_FALSE(buf8.subtract(buf.size() + 1));
 }
 
-TEST(TestRDMARemoteBufPure, SubrangeRejectsOverflow) {
-  RDMARemoteBuf buf(0x1000, 16, {});
+TEST(TestRDMARemoteBufPure, SparseRkeySerdeRoundTrip) {
+  static_assert(IBDevice::kMaxDeviceCnt == 16);
+  EXPECT_EQ(IBDevice::kMaxDeviceCnt, 16u);
 
-  ASSERT_TRUE(buf);
-  EXPECT_FALSE(buf.subrange(std::numeric_limits<size_t>::max(), 1));
-  EXPECT_FALSE(buf.subrange(8, std::numeric_limits<size_t>::max()));
-  EXPECT_TRUE(buf.subrange(16, 0));
+  auto rkeys = RDMARemoteBuf().rkeys();  // Rkey is private; reuse its array type
+  rkeys[2] = {0x11223344u, 2};
+  rkeys[7] = {0x55667788u, 7};
+  rkeys[15] = {0x99aabbccu, 15};
+
+  constexpr uint64_t kAddr = 0x7f0000100000ULL;
+  constexpr size_t kSize = 65536u;
+  RDMARemoteBuf src(kAddr, kSize, rkeys);
+
+  auto wire = serde::serialize(src);
+  // Wire format: addr (8) + size (8) + len (1) + 3 * (rkey (4) + devId (4)) = 41 bytes.
+  EXPECT_EQ(wire.size(), sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint8_t) + 3u * (sizeof(uint32_t) + sizeof(int)));
+
+  RDMARemoteBuf dst;
+  ASSERT_OK(serde::deserialize(dst, wire));
+  EXPECT_EQ(dst, src);
+  EXPECT_EQ(dst.addr(), kAddr);
+  EXPECT_EQ(dst.size(), kSize);
+
+  EXPECT_EQ(dst.getRkey(2), std::optional<uint32_t>(0x11223344u));
+  EXPECT_EQ(dst.getRkey(7), std::optional<uint32_t>(0x55667788u));
+  EXPECT_EQ(dst.getRkey(15), std::optional<uint32_t>(0x99aabbccu));
+  for (int devId = 0; devId < static_cast<int>(IBDevice::kMaxDeviceCnt); ++devId) {
+    if (devId == 2 || devId == 7 || devId == 15) {
+      EXPECT_EQ(dst.rkeys()[static_cast<size_t>(devId)].devId, devId);
+    } else {
+      EXPECT_EQ(dst.rkeys()[static_cast<size_t>(devId)].devId, -1);
+      EXPECT_FALSE(dst.getRkey(devId).has_value());
+    }
+  }
+  EXPECT_FALSE(dst.getRkey(-1).has_value());
+  EXPECT_FALSE(dst.getRkey(static_cast<int>(IBDevice::kMaxDeviceCnt)).has_value());
+
+  // Readable JSON serialization should also omit empty slots cleanly.
+  auto json = serde::toJsonString(src);
+  EXPECT_NE(json.find("\"devId\":2"), std::string::npos);
+  EXPECT_NE(json.find("\"devId\":7"), std::string::npos);
+  EXPECT_NE(json.find("\"devId\":15"), std::string::npos);
+  EXPECT_EQ(json.find("\"devId\":-1"), std::string::npos);
+}
+
+TEST(TestRDMARemoteBufPure, DenseAndFullRkeySerdeRoundTrip) {
+  {
+    auto rkeys = RDMARemoteBuf().rkeys();  // Rkey is private; reuse its array type
+    rkeys[0] = {0x1001u, 0};
+    rkeys[1] = {0x2002u, 1};
+    rkeys[2] = {0x3003u, 2};
+
+    RDMARemoteBuf src(0x200000ULL, 131072u, rkeys);
+    auto wire = serde::serialize(src);
+    EXPECT_EQ(wire.size(),
+              sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint8_t) + 3u * (sizeof(uint32_t) + sizeof(int)));
+
+    RDMARemoteBuf dst;
+    ASSERT_OK(serde::deserialize(dst, wire));
+    EXPECT_EQ(dst, src);
+    EXPECT_EQ(dst.getRkey(0), std::optional<uint32_t>(0x1001u));
+    EXPECT_EQ(dst.getRkey(1), std::optional<uint32_t>(0x2002u));
+    EXPECT_EQ(dst.getRkey(2), std::optional<uint32_t>(0x3003u));
+    EXPECT_FALSE(dst.getRkey(3).has_value());
+  }
+
+  {
+    auto rkeys = RDMARemoteBuf().rkeys();  // Rkey is private; reuse its array type
+    for (size_t i = 0; i < IBDevice::kMaxDeviceCnt; ++i) {
+      rkeys[i] = {0xabcd0000u + static_cast<uint32_t>(i), static_cast<int>(i)};
+    }
+
+    RDMARemoteBuf src(0x400000ULL, 262144u, rkeys);
+    auto wire = serde::serialize(src);
+    EXPECT_EQ(wire.size(),
+              sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint8_t) +
+                  IBDevice::kMaxDeviceCnt * (sizeof(uint32_t) + sizeof(int)));
+
+    RDMARemoteBuf dst;
+    ASSERT_OK(serde::deserialize(dst, wire));
+    EXPECT_EQ(dst, src);
+    for (size_t i = 0; i < IBDevice::kMaxDeviceCnt; ++i) {
+      EXPECT_EQ(dst.getRkey(static_cast<int>(i)), std::optional<uint32_t>(0xabcd0000u + static_cast<uint32_t>(i)));
+    }
+  }
+}
+
+TEST(TestRDMARemoteBufPure, EmptyRkeysSerdeRoundTrip) {
+  RDMARemoteBuf src(0x8000ULL, 4096u, {});
+  auto wire = serde::serialize(src);
+  EXPECT_EQ(wire.size(), sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint8_t));
+
+  RDMARemoteBuf dst;
+  ASSERT_OK(serde::deserialize(dst, wire));
+  EXPECT_EQ(dst, src);
+  EXPECT_EQ(dst.addr(), 0x8000ULL);
+  EXPECT_EQ(dst.size(), 4096u);
+  for (int devId = 0; devId < static_cast<int>(IBDevice::kMaxDeviceCnt); ++devId) {
+    EXPECT_FALSE(dst.getRkey(devId).has_value());
+  }
+}
+
+TEST(TestRDMARemoteBufPure, DeserializeRejectsMalformedRkeys) {
+  auto appendRaw = [](std::string &buf, const auto &val) {
+    const size_t pos = buf.size();
+    buf.resize(pos + sizeof(val));
+    std::memcpy(buf.data() + pos, &val, sizeof(val));
+  };
+
+  auto makeHeader = [&](uint64_t addr, uint64_t size, uint8_t len) {
+    std::string wire;
+    appendRaw(wire, addr);
+    appendRaw(wire, size);
+    appendRaw(wire, len);
+    return wire;
+  };
+
+  // 1. devId == kMaxDeviceCnt rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, 1u);
+    uint32_t rkey = 0x12345678u;
+    int badDevId = static_cast<int>(IBDevice::kMaxDeviceCnt);
+    appendRaw(wire, rkey);
+    appendRaw(wire, badDevId);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+
+  // 2. devId > kMaxDeviceCnt rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, 1u);
+    uint32_t rkey = 0x12345678u;
+    int badDevId = 100;
+    appendRaw(wire, rkey);
+    appendRaw(wire, badDevId);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+
+  // 3. Negative devId rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, 1u);
+    uint32_t rkey = 0x12345678u;
+    int badDevId = -1;
+    appendRaw(wire, rkey);
+    appendRaw(wire, badDevId);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+
+  // 4. Truncated payload rejected with kSerdeInsufficientLength.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, 1u);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kSerdeInsufficientLength);
+  }
+
+  // 5. len > kMaxDeviceCnt rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, static_cast<uint8_t>(IBDevice::kMaxDeviceCnt + 1));
+    for (size_t i = 0; i <= IBDevice::kMaxDeviceCnt; ++i) {
+      uint32_t rkey = 0x1000u + static_cast<uint32_t>(i);
+      int devId = static_cast<int>(i % IBDevice::kMaxDeviceCnt);
+      appendRaw(wire, rkey);
+      appendRaw(wire, devId);
+    }
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+
+  // 6. Duplicate devId rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(0x10000ULL, 4096u, 2u);
+    uint32_t rkey = 0x12345678u;
+    int devId = 3;
+    appendRaw(wire, rkey);
+    appendRaw(wire, devId);
+    appendRaw(wire, rkey);
+    appendRaw(wire, devId);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+
+  // 7. addr + size wraparound rejected with kDataCorruption.
+  {
+    auto wire = makeHeader(UINT64_MAX - 16ULL, 64ULL, 0u);
+    RDMARemoteBuf dst;
+    ASSERT_ERROR(serde::deserialize(dst, wire), StatusCode::kDataCorruption);
+  }
+}
+
+TEST(TestRDMARemoteBufPure, SubrangeRejectsOverflow) {
+  RDMARemoteBuf remote(0x10000ULL, 4096u, {});
+  EXPECT_TRUE(remote.subrange(0, 4096).valid());
+  EXPECT_FALSE(remote.subrange(4097, 0).valid());
+  EXPECT_FALSE(remote.subrange(SIZE_MAX - 16, 32).valid());
+  EXPECT_FALSE(remote.subrange(16, SIZE_MAX).valid());
+
+  RDMARemoteBuf nearMax(UINT64_MAX - 64ULL, 128u, {});
+  EXPECT_TRUE(nearMax.subrange(64, 0).valid());
+  EXPECT_FALSE(nearMax.subrange(65, 1).valid());
 }
 
 class TestRDMABuf : public test::SetupIB {};

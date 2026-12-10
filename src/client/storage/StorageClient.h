@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -68,13 +67,8 @@ class IOBuffer : public folly::MoveOnly {
   }
 
   uint8_t *dataAtOffset(size_t offset) const {
-    auto *basePtr = rdmabuf_.ptr();
-    auto size = rdmabuf_.size();
-    auto base = reinterpret_cast<uintptr_t>(basePtr);
-    if (!basePtr || offset > size || base > std::numeric_limits<uintptr_t>::max() - offset) {
-      return nullptr;
-    }
-    return reinterpret_cast<uint8_t *>(base + offset);
+    return data() && offset <= size() ? reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(data()) + offset)
+                                      : nullptr;
   }
 
   /**
@@ -93,15 +87,13 @@ class IOBuffer : public folly::MoveOnly {
   /** Device buffers must not be accessed by CPU memcpy, memset, or checksum code. */
   bool isDeviceMemory() const { return rdmabuf_.isDeviceMemory(); }
 
-  /** Returns the CUDA device ID for GPU buffers, or -1 for host buffers. */
-  int cudaDeviceId() const { return rdmabuf_.cudaDeviceId().value_or(-1); }
+  /** Returns the preferred affine IB device ID for device buffers, or -1 for host buffers. */
+  int8_t preferredIbDevId() const { return rdmabuf_.preferredIbDevId(); }
 
-  /**
-   * Zero a byte range relative to data().
-   *
-   * Host memory is zeroed synchronously with memset. Device memory is zeroed
-   * with CUDA and synchronized before this method returns.
-   */
+  /** Returns bitmask of IB device IDs on which this buffer is registered. */
+  uint32_t registeredDevMask() const { return rdmabuf_.registeredDevMask(); }
+
+  /** Zero a byte range relative to data() with memset; device memory is rejected with kInvalidArg. */
   Result<Void> zeroRange(size_t offset, size_t length) const;
 
  private:
@@ -123,14 +115,6 @@ Result<PreparedWriteChecksum> prepareWriteChecksum(ChecksumType targetType,
                                                    bool deviceMemory,
                                                    const uint8_t *data,
                                                    size_t length);
-
-#ifdef HF3FS_ENABLE_GDR
-namespace detail {
-
-Result<Void> zeroCudaDeviceRange(void *devicePtr, size_t length, int deviceId);
-
-}  // namespace detail
-#endif
 
 class IOBase : public folly::MoveOnly {
  private:
@@ -156,16 +140,8 @@ class IOBase : public folly::MoveOnly {
   status_code_t statusCode() const { return hf3fs::getStatusCode(result.lengthInfo); }
   uint32_t resultLen() const { return result.lengthInfo ? *result.lengthInfo : 0; }
   uint32_t dataLen() const { return length; }
-  uint8_t *dataEnd() const {
-    if (!data) {
-      return nullptr;
-    }
-    auto addr = reinterpret_cast<uintptr_t>(data);
-    if (addr > std::numeric_limits<uintptr_t>::max() - length) {
-      return nullptr;
-    }
-    return reinterpret_cast<uint8_t *>(addr + length);
-  }
+  uint8_t *dataEnd() const { return data + length; }
+
   ChunkIdRange chunkRange() const { return {chunkId, chunkId, 1}; }
   uint32_t numProcessedChunks() const { return bool(result.lengthInfo); }
   void resetResult() { result = IOResult{}; }
@@ -498,6 +474,7 @@ class StorageClient : public folly::MoveOnly {
     CONFIG_HOT_UPDATED_ITEM(max_inline_read_bytes, Size{0});
     CONFIG_HOT_UPDATED_ITEM(max_inline_write_bytes, Size{0});
     CONFIG_HOT_UPDATED_ITEM(max_read_io_bytes, Size{0});
+    CONFIG_HOT_UPDATED_ITEM(enable_gdr_read_flush, true);
   };
 
  public:
@@ -591,13 +568,6 @@ class StorageClient : public folly::MoveOnly {
 
   // delete the returned IOBuffer object to deregister the buffer
   virtual Result<IOBuffer> registerIOBuffer(uint8_t *buf, size_t len);
-
-  // Register a GPU memory buffer for RDMA. Non-RDMA implementations reject it.
-  // The returned IOBuffer has isDeviceMemory() == true, which prevents
-  // CPU operations (inline memcpy, checksum) on the buffer.
-  // The caller must keep the CUDA allocation alive until the IOBuffer and all
-  // I/O operations using it have been destroyed.
-  virtual Result<IOBuffer> registerGpuIOBuffer(uint8_t *gpuPtr, size_t len);
 
   virtual CoTryTask<void> batchRead(std::span<ReadIO> readIOs,
                                     const flat::UserInfo &userInfo,
