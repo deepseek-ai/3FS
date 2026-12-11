@@ -10,10 +10,12 @@ writer_type = 'FILE'
 file_path = '${STORAGE_LOG}'
 
 [[server.base.groups]]
+network_type = '${DATA_LISTENER}'
 [server.base.groups.listener]
 listen_port = ${STORAGE_PORT}
 
 [[server.base.groups]]
+network_type = '${CORE_LISTENER}'
 [server.base.groups.listener]
 listen_port = 0
 
@@ -23,7 +25,7 @@ max_remain_groups = 1
 max_reserved_chunks = '1GB'
 
 [server.mgmtd]
-mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+mgmtd_server_addresses = [ '${RPC_NETWORK}://${ADDRESS}:${MGMTD_PORT}' ]
 
 [server.targets]
 target_paths = [ ${TARGETS} ]

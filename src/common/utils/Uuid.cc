@@ -5,9 +5,10 @@
 #include "common/utils/RobinHood.h"
 
 size_t std::hash<hf3fs::Uuid>::operator()(const hf3fs::Uuid &uuid) const {
-  return robin_hood::hash_bytes(uuid.data, uuid.static_size());
+  return robin_hood::hash_bytes(uuid.begin(), uuid.size());
 }
 
 namespace hf3fs {
+static_assert(sizeof(Uuid) == 16);
 thread_local boost::uuids::random_generator Uuid::uuidGenerator;
 }

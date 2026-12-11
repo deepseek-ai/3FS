@@ -6,6 +6,7 @@
 #include <folly/ThreadLocal.h>
 #include <folly/concurrency/AtomicSharedPtr.h>
 #include <functional>
+#include <gflags/gflags.h>
 #include <iomanip>
 #include <map>
 #include <memory>

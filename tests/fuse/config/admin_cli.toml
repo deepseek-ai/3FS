@@ -2,12 +2,19 @@ cluster_id = '${FS_CLUSTER}'
 
 [ib_devices]
 default_pkey_index = ${PKEY_INDEX}
+allow_no_usable_devices = ${USE_TCP}
 
 [fdb]
 clusterFile = '${FDB_TEST_CLUSTER}'
 
 [mgmtd_client]
-mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+mgmtd_server_addresses = [ '${RPC_NETWORK}://${ADDRESS}:${MGMTD_PORT}' ]
+
+[meta_client]
+network_type = '${RPC_NETWORK}'
+
+[storage_client]
+use_tcp = ${USE_TCP}
 
 [user_info]
 uid = 0

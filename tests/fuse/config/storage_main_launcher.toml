@@ -2,6 +2,7 @@ cluster_id = '${FS_CLUSTER}'
 
 [ib_devices]
 default_pkey_index = ${PKEY_INDEX}
+allow_no_usable_devices = ${USE_TCP}
 
 [mgmtd_client]
-mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+mgmtd_server_addresses = [ '${RPC_NETWORK}://${ADDRESS}:${MGMTD_PORT}' ]

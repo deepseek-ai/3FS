@@ -1,4 +1,13 @@
 add_library(apache_arrow_static INTERFACE)
+
+option(USE_SYSTEM_ARROW "Use installed Arrow and Parquet libraries" OFF)
+if(USE_SYSTEM_ARROW)
+    find_package(Arrow CONFIG REQUIRED)
+    find_package(Parquet CONFIG REQUIRED)
+    target_link_libraries(apache_arrow_static INTERFACE Arrow::arrow_shared Parquet::parquet_shared)
+    return()
+endif()
+
 add_library(arrow_static STATIC IMPORTED)
 add_library(parquet_static STATIC IMPORTED)
 add_library(arrow_dependencies STATIC IMPORTED)
