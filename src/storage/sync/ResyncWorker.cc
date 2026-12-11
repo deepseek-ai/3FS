@@ -1,5 +1,6 @@
 #include "storage/sync/ResyncWorker.h"
 
+#include <cstring>
 #include <folly/ScopeGuard.h>
 #include <folly/experimental/coro/Collect.h>
 
@@ -129,8 +130,8 @@ CoTryTask<void> ResyncWorker::handleSync(VersionedChainId vChainId) {
 
   ClientId clientId{};
   static_assert(sizeof(ClientId::uuid) == sizeof(VersionedChainId) + sizeof(TargetId));
-  *reinterpret_cast<VersionedChainId *>(clientId.uuid.data) = vChainId;
-  *reinterpret_cast<TargetId *>(clientId.uuid.data + sizeof(VersionedChainId)) = targetId;
+  std::memcpy(clientId.uuid.begin(), &vChainId, sizeof(vChainId));
+  std::memcpy(clientId.uuid.begin() + sizeof(vChainId), &targetId, sizeof(targetId));
 
   monitor::TagSet tag;
   tag.addTag("instance", fmt::format("{}-{}", targetId, vChainId.chainVer));

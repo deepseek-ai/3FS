@@ -1,5 +1,5 @@
-set(CLANG_FORMAT "/usr/bin/clang-format-14")
-if(EXISTS ${CLANG_FORMAT})
+find_program(CLANG_FORMAT NAMES clang-format-14 clang-format)
+if(CLANG_FORMAT)
     message(STATUS "Found clang-format at ${CLANG_FORMAT}")
 
     set(SOURCE_DIRS
@@ -20,5 +20,5 @@ if(EXISTS ${CLANG_FORMAT})
             COMMENT "Running clang-format"
             COMMAND find ${SOURCE_DIRS} -name '*.cc' -o -name '*.cpp' -o -name '*.h' | grep -v "_generated.h" | xargs ${CLANG_FORMAT} --Werror --dry-run)
 else()
-    message(FATAL_ERROR "clang-format-14 not found")
+    message(STATUS "clang-format not found. Formatting targets are unavailable.")
 endif()

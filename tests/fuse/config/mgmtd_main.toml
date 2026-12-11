@@ -10,10 +10,12 @@ writer_type = 'FILE'
 file_path = '${MGMTD_LOG}'
 
 [[server.base.groups]]
+network_type = '${DATA_LISTENER}'
 [server.base.groups.listener]
 listen_port = ${MGMTD_PORT}
 
 [[server.base.groups]]
+network_type = '${CORE_LISTENER}'
 [server.base.groups.listener]
 listen_port = 0
 

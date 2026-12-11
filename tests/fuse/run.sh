@@ -18,19 +18,23 @@ function start_fdb {
     echo "fdbserver: $FDB, fdbclient: $FDBCLI, start fdb @ port ${PORT}"
     echo "test${FDB_PORT}:testdb${FDB_PORT}@127.0.0.1:${FDB_PORT}" > "${CLUSTER}"
     "${FDB}" -p auto:"${PORT}" -d "${DATA}" -L "${LOG}" -C "${CLUSTER}" &> "${LOG}/fdbserver.log" &
-    sleep 5 && "$FDBCLI" -C "${CLUSTER}" --exec "configure new memory single"
+    sleep 5 && "$FDBCLI" -C "${CLUSTER}" --no-status --exec "configure new memory single"
     sleep 5 && "$FDBCLI" -C "${CLUSTER}" --exec "status minimal"
 }
 
 function cleanup {
     rv=$?
     echo "Exit with ${rv}"
-    fusermount3 -u "${MOUNT}" || true
+    if [[ ${FRONTEND} == fuse ]]; then
+        fusermount3 -u "${MOUNT}" || true
+    fi
     sleep 1
     jobs -p | xargs -r kill || true
     sleep 1
     jobs -p | xargs -r kill -9 &>/dev/null || true
-    fusermount3 -u "${MOUNT}" &>/dev/null || true
+    if [[ ${FRONTEND} == fuse ]]; then
+        fusermount3 -u "${MOUNT}" &>/dev/null || true
+    fi
     exit $rv
 }
 
@@ -46,6 +50,12 @@ fi
 BINARY=${1%/}
 TEST_DIR=${2%/}
 LOG_DIR=${3:-}
+FRONTEND=${HF3FS_TEST_FRONTEND:-fuse}
+export RPC_NETWORK=${HF3FS_TEST_TRANSPORT:-RDMA}
+if [[ ${FRONTEND} != fuse && ${FRONTEND} != cli ]] || [[ ${RPC_NETWORK} != RDMA && ${RPC_NETWORK} != TCP ]]; then
+    echo 'Set HF3FS_TEST_FRONTEND to fuse or cli and HF3FS_TEST_TRANSPORT to RDMA or TCP' >&2
+    exit 1
+fi
 mkdir -p ${TEST_DIR}
 
 # Set exit trap and error handling
@@ -87,7 +97,12 @@ fi
 
 # ======== Network Configuration ========
 echo "### Check network"
-export ADDRESS=$(ip -o -4 addr show | grep -E '(en|eth|ib)' | awk '{print $4}' | head -n 1 | awk -F'[/ ]' '{print $1}')
+if [[ ${RPC_NETWORK} == TCP ]]; then
+    export ADDRESS=127.0.0.1 DATA_LISTENER=LOCAL CORE_LISTENER=LOCAL USE_TCP=true
+else
+    export ADDRESS=$(ip -o -4 addr show | grep -E '(en|eth|ib)' | awk '{print $4}' | head -n 1 | awk -F'[/ ]' '{print $1}')
+    export DATA_LISTENER=RDMA CORE_LISTENER=TCP USE_TCP=false
+fi
 export FDB_PORT=12500
 export MGMTD_PORT=12501
 export META_PORT=12502
@@ -108,7 +123,9 @@ check_exists "${BINARY}"
 check_exists "${BINARY}/mgmtd_main"
 check_exists "${BINARY}/meta_main"
 check_exists "${BINARY}/storage_main"
-check_exists "${BINARY}/hf3fs_fuse_main"
+if [[ ${FRONTEND} == fuse ]]; then
+    check_exists "${BINARY}/hf3fs_fuse_main"
+fi
 check_exists "${BINARY}/admin_cli"
 check_exists "${FDB}"
 check_exists "${FDBCLI}"
@@ -201,6 +218,24 @@ if [ $UID -ne 0 ]; then ${ADMIN_CLI} user-add ${UID} test; fi
 ${ADMIN_CLI} user-list
 ${ADMIN_CLI} mkdir --perm 0755 test
 ${ADMIN_CLI} set-perm --uid ${UID} --gid ${UID} test
+
+if [[ ${FRONTEND} == cli ]]; then
+    input="${TEST_DIR}/input.bin"
+    output="${TEST_DIR}/output.bin"
+    dd if=/dev/urandom of="${input}" bs=1M count=9 status=none
+    printf '3fs test\n' >> "${input}"
+    ${ADMIN_CLI} write-file /test/smoke -i "${input}" --timeout 5
+    ${ADMIN_CLI} read-file /test/smoke -o "${output}"
+    cmp "${input}" "${output}"
+    echo "3FS ${RPC_NETWORK} write and read matched"
+    if [[ ${HF3FS_TEST_KEEP_RUNNING:-0} == 1 ]]; then
+        echo "Admin configuration is at ${CONFIG}/admin_cli.toml"
+        trap 'exit 0' TERM INT
+        sleep infinity &
+        wait "$!"
+    fi
+    exit 0
+fi
 
 # ======== Start FUSE ========
 echo "### Start fuse"

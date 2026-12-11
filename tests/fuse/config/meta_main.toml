@@ -10,18 +10,23 @@ writer_type = 'FILE'
 file_path = '${META_LOG}'
 
 [[server.base.groups]]
+network_type = '${DATA_LISTENER}'
 [server.base.groups.listener]
 listen_port = ${META_PORT}
 
 [[server.base.groups]]
+network_type = '${CORE_LISTENER}'
 [server.base.groups.listener]
 listen_port = 0
 
 [server.mgmtd_client]
-mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+mgmtd_server_addresses = [ '${RPC_NETWORK}://${ADDRESS}:${MGMTD_PORT}' ]
 auto_extend_client_session_interval = '2s'
 auto_heartbeat_interval = '2s'
 auto_refresh_interval = '2s'
+
+[server.storage_client]
+use_tcp = ${USE_TCP}
 
 [server.meta]
 allow_owner_change_immutable = true

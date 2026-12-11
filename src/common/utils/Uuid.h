@@ -19,25 +19,25 @@ struct Uuid : boost::uuids::uuid {
   using is_serde_copyable = void;
   static thread_local boost::uuids::random_generator uuidGenerator;
 
-  static constexpr Uuid zero() { return {{0}}; }
+  static constexpr Uuid zero() { return {boost::uuids::uuid{}}; }
   static Uuid random() { return {uuidGenerator()}; }
   static Uuid max() {
     Uuid uuid;
-    memset(uuid.data, 0xff, sizeof(uuid.data));
+    memset(uuid.begin(), 0xff, uuid.size());
     return uuid;
   }
 
   static Uuid from(uint64_t low, uint64_t high) {
     Uuid uuid;
-    memcpy(uuid.data, &low, sizeof(low));
-    memcpy(uuid.data + sizeof(low), &high, sizeof(high));
+    memcpy(uuid.begin(), &low, sizeof(low));
+    memcpy(uuid.begin() + sizeof(low), &high, sizeof(high));
     return uuid;
   }
 
   String toHexString() const { return boost::lexical_cast<String>(*this); }
   std::string serdeToReadable() const { return toHexString(); }
 
-  std::string_view asStringView() const { return std::string_view(reinterpret_cast<const char *>(data), sizeof(data)); }
+  std::string_view asStringView() const { return std::string_view(reinterpret_cast<const char *>(begin()), size()); }
 
   static Result<Uuid> fromHexString(std::string_view str) {
     try {

@@ -18,6 +18,7 @@
 #include "common/utils/SemaphoreGuard.h"
 #include "common/utils/StatusCodeConversion.h"
 #include "common/utils/StringUtils.h"
+#include "fbs/storage/Service.h"
 
 namespace hf3fs::storage::client {
 
@@ -703,7 +704,7 @@ typename hf3fs::storage::BatchReadReq buildBatchRequest(const ClientRequestConte
   auto checksumType = options.verifyChecksum() ? config.chunk_checksum_type() : ChecksumType::NONE;
   uint32_t featureFlags = buildFeatureFlagsFromOptions(options.debug());
 
-  if (requestedBytes < requestCtx.clientConfig.max_inline_read_bytes()) {
+  if (requestCtx.clientConfig.use_tcp() || requestedBytes < requestCtx.clientConfig.max_inline_read_bytes()) {
     BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::SEND_DATA_INLINE);
   }
 
@@ -840,9 +841,14 @@ CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenge
     co_return makeError(StorageClientCode::kRequestCanceled);
   }
 
+  const bool useTcp = requestCtx.clientConfig.use_tcp();
+  const auto networkType = useTcp ? net::Address::TCP : net::Address::RDMA;
   for (const auto &serviceGroup : nodeInfo.app.serviceGroups) {
+    if (useTcp && !serviceGroup.services.contains(std::string{StorageSerde<>::kServiceName})) {
+      continue;
+    }
     for (const auto &address : serviceGroup.endpoints) {
-      if (address.type == net::Address::Type::RDMA) {
+      if (address.type == networkType) {
         serde::Timestamp timestamp;
         auto response =
             FAULT_INJECTION_POINT(requestCtx.debugFlags.injectClientError(),
@@ -881,7 +887,9 @@ CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenge
     }
   }
 
-  // No RDMA interface is found for the target node
+  if (useTcp) {
+    co_return makeError(StorageClientCode::kRoutingError, "No TCP endpoint for StorageSerde");
+  }
   XLOGF(DBG1, "No RDMA interface found on node: {:?}", nodeInfo);
   co_return makeError(StorageClientCode::kNoRDMAInterface);
 }
@@ -1895,7 +1903,7 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
                                    UpdateType::WRITE,
                                    writeIO->checksum};
 
-  if (writeIO->length <= requestCtx.clientConfig.max_inline_write_bytes()) {
+  if (requestCtx.clientConfig.use_tcp() || writeIO->length <= requestCtx.clientConfig.max_inline_write_bytes()) {
     payload.inlinebuf.data.assign(writeIO->data, writeIO->data + writeIO->length);
     BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::SEND_DATA_INLINE);
   }
