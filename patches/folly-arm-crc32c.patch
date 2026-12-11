@@ -1,0 +1,94 @@
+diff --git a/folly/hash/Checksum.cpp b/folly/hash/Checksum.cpp
+index 5d13482..ec03505 100644
+--- a/folly/hash/Checksum.cpp
++++ b/folly/hash/Checksum.cpp
+@@ -87,7 +87,11 @@ uint32_t crc32_hw(
+ }
+ 
+ bool crc32c_hw_supported() {
++#if FOLLY_ARM_FEATURE_CRC32
++  return true;
++#else
+   return false;
++#endif
+ }
+ 
+ bool crc32_hw_supported() {
+@@ -175,11 +179,12 @@ uint32_t crc32c_combine(uint32_t crc1, uint32_t crc2, size_t crc2len) {
+     crc1 = crc32c(data, len, crc1);
+   }
+ 
++#if FOLLY_SSE_PREREQ(4, 2)
+   if (detail::crc32c_hw_supported()) {
+     return detail::crc32c_combine_hw(crc1, crc2, crc2len - len);
+-  } else {
+-    return detail::crc32c_combine_sw(crc1, crc2, crc2len - len);
+   }
++#endif
++  return detail::crc32c_combine_sw(crc1, crc2, crc2len - len);
+ }
+ 
+ } // namespace folly
+diff --git a/folly/hash/detail/Crc32cDetail.cpp b/folly/hash/detail/Crc32cDetail.cpp
+index ada6ac2..bb50f49 100644
+--- a/folly/hash/detail/Crc32cDetail.cpp
++++ b/folly/hash/detail/Crc32cDetail.cpp
+@@ -38,6 +38,12 @@
+ #include <folly/CppAttributes.h>
+ #include <folly/hash/detail/ChecksumDetail.h>
+ 
++#if FOLLY_ARM_FEATURE_CRC32
++#include <arm_acle.h>
++#include <cstdint>
++#include <cstring>
++#endif
++
+ namespace folly {
+ namespace detail {
+ 
+@@ -285,6 +291,45 @@ uint32_t crc32c_hw(const uint8_t* buf, size_t len, uint32_t crc) {
+   return (uint32_t)crc0;
+ }
+ 
++#elif FOLLY_ARM_FEATURE_CRC32
++
++// ARMv8 hardware CRC-32C (Castagnoli). __crc32cd performs the same reflected
++// update over a 64-bit word as the x86 _mm_crc32_u64 used above, and the
++// accumulator is threaded through raw (no complement at the API boundary),
++// matching the x86 implementation's convention.
++uint32_t crc32c_hw(const uint8_t* buf, size_t len, uint32_t crc) {
++  uint32_t acc = crc;
++  while (len > 0 && (reinterpret_cast<uintptr_t>(buf) & 7)) {
++    acc = __crc32cb(acc, *buf++);
++    --len;
++  }
++  while (len >= sizeof(uint64_t)) {
++    uint64_t word;
++    std::memcpy(&word, buf, sizeof(word));
++    acc = __crc32cd(acc, word);
++    buf += sizeof(uint64_t);
++    len -= sizeof(uint64_t);
++  }
++  if (len >= sizeof(uint32_t)) {
++    uint32_t word;
++    std::memcpy(&word, buf, sizeof(word));
++    acc = __crc32cw(acc, word);
++    buf += sizeof(uint32_t);
++    len -= sizeof(uint32_t);
++  }
++  if (len >= sizeof(uint16_t)) {
++    uint16_t half;
++    std::memcpy(&half, buf, sizeof(half));
++    acc = __crc32ch(acc, half);
++    buf += sizeof(uint16_t);
++    len -= sizeof(uint16_t);
++  }
++  if (len > 0) {
++    acc = __crc32cb(acc, *buf);
++  }
++  return acc;
++}
++
+ #else
+ 
+ uint32_t crc32c_hw(
