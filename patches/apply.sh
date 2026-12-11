@@ -21,3 +21,14 @@ if git -C ../third_party/folly apply --reverse --check ../../patches/folly.patch
 else
     git -C ../third_party/folly apply ../../patches/folly.patch
 fi
+
+# aarch64 only: folly 2023-06 has no hardware CRC32C path for ARM, so
+# folly::crc32c falls back to Boost's byte-wise software CRC. Add an
+# __crc32cd/__crc32cw/__crc32ch/__crc32cb implementation guarded by
+# FOLLY_ARM_FEATURE_CRC32 (defined when -march=armv8-a+crc is enabled).
+# Inert on x86.
+if git -C ../third_party/folly apply --reverse --check ../../patches/folly-arm-crc32c.patch &>/dev/null; then
+    echo "folly ARM crc32c patch already applied. skipping."
+else
+    git -C ../third_party/folly apply ../../patches/folly-arm-crc32c.patch
+fi
