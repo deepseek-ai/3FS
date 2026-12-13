@@ -146,10 +146,25 @@ Result<std::pair<meta::Inode, std::shared_ptr<lib::ShmBuf>>> IovTable::addIov(co
     return makeError(StatusCode::kInvalidArg, "failed to stat shm path or it's not a regular file");
   }
 
+  if (st.st_size <= 0) {
+    // An empty file makes ShmBuf use blockSize = size = 0 and divide by it.
+    return makeError(StatusCode::kInvalidArg, "shm file is empty");
+  }
+
   if (iovaRes->blockSize > (size_t)st.st_size) {
     return makeError(StatusCode::kInvalidArg, "invalid block size set in shm key");
-  } else if (iovaRes->isIoRing && iovaRes->ioDepth > IoRing::ioRingEntries((size_t)st.st_size)) {
-    return makeError(StatusCode::kInvalidArg, "invalid io batch size set in shm key");
+  } else if (iovaRes->isIoRing) {
+    // ioDepth must be within [1, the number of entries the buffer can really hold].
+    // For a buffer that is too small ioRingEntries() returns 0; accepting it would
+    // end in a FATAL in the IoRing constructor.
+    auto capacity = IoRing::ioRingEntries((size_t)st.st_size);
+    if (iovaRes->ioDepth <= 0 || iovaRes->ioDepth > capacity) {
+      return makeError(StatusCode::kInvalidArg,
+                       fmt::format("invalid io batch size {} for {} bytes shm (capacity {})",
+                                   iovaRes->ioDepth,
+                                   st.st_size,
+                                   capacity));
+    }
   }
 
   while (true) {

@@ -56,18 +56,28 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
     auto n = std::atomic_ref<int32_t>::required_alignment;
     return (4 + n - 1) / n * n;
   }
+  // Fixed overhead every ring must hold: page reserve + 4 head/tail markers + sem_t.
+  static size_t ioRingFixedBytes() {
+    auto n = ringMarkerSize();
+    return (size_t)4096 + (size_t)n * 4 + sizeof(sem_t);
+  }
+  static size_t ioRingEntryBytes() { return sizeof(IoArgs) + sizeof(IoCqe) + sizeof(IoSqe); }
+
   // allocate 1 more slot for queue emptiness/fullness checking
   static int ioRingEntries(size_t bufSize) {
-    auto n = ringMarkerSize();
-    // n * 4 for sqe/cqe head/tail markers
-    return (int)std::min((size_t)std::numeric_limits<int>::max(),
-                         (bufSize - 4096 - n * 4 - sizeof(sem_t)) / (sizeof(IoArgs) + sizeof(IoCqe) + sizeof(IoSqe))) -
-           1;
+    // A buffer that cannot hold the fixed overhead plus one entry holds no entries at all.
+    // The old expression `bufSize - 4144` wrapped around for such buffers (size_t), was
+    // clamped to INT_MAX by the std::min below, and made the caller's `ioDepth > capacity`
+    // check always false, which ended in a FATAL in the constructor.
+    const size_t usable = ioRingFixedBytes();
+    const size_t perEntry = ioRingEntryBytes();
+    if (bufSize < usable + perEntry) {
+      return 0;
+    }
+    return (int)std::min((size_t)std::numeric_limits<int>::max(), (bufSize - usable) / perEntry) - 1;
   }
   static size_t bytesRequired(int entries) {
-    auto n = ringMarkerSize();
-    // n * 4 for sqe/cqe head/tail markers
-    return n * 4 + sizeof(sem_t) + (sizeof(IoArgs) + sizeof(IoCqe) + sizeof(IoSqe)) * (entries + 1) + 4096;
+    return ioRingFixedBytes() + ioRingEntryBytes() * (entries + 1);
   }
 
  public:
