@@ -792,6 +792,9 @@ int hf3fs_hardlink(const char *target, const char *link_name) {
 }
 
 int hf3fs_punchhole(int fd, int n, const size_t *start, const size_t *end, size_t flags) {
+  if (n < 0 || n > HF3FS_IOCTL_PUNCH_HOLE_MAX) {
+    return EINVAL;
+  }
   hf3fs::lib::fuse::Hf3fsIoctlPunchHoleArg arg;
   arg.n = n;
   arg.flags = flags;

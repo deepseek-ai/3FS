@@ -2062,9 +2062,29 @@ void hf3fs_ioctl(fuse_req_t req,
     }
     case hf3fs::lib::fuse::HF3FS_IOC_PUNCH_HOLE: {
       auto userInfo = UserInfo(flat::Uid(fuse_req_ctx(req)->uid), flat::Gid(fuse_req_ctx(req)->gid), d.fuseToken);
-      auto arg = (hf3fs::lib::fuse::Hf3fsIoctlPunchHoleArg *)in_buf;
+      if (in_bufsz != sizeof(hf3fs::lib::fuse::Hf3fsIoctlPunchHoleArg)) {
+        fuse_reply_err(req, EINVAL);
+        return;
+      }
+      if (d.userConfig.getConfig(userInfo).readonly()) {
+        fuse_reply_err(req, EROFS);
+        return;
+      }
+      auto arg = (const hf3fs::lib::fuse::Hf3fsIoctlPunchHoleArg *)in_buf;
+      if (arg->n < 0 || arg->n > HF3FS_IOCTL_PUNCH_HOLE_MAX) {
+        fuse_reply_err(req, EINVAL);
+        return;
+      }
       std::vector<storage::client::RemoveChunksOp> removeOps;
       auto pi = inodeOf(ino);
+      if (!pi) {
+        fuse_reply_err(req, EBADF);
+        return;
+      }
+      if (!pi->inode.isFile()) {
+        fuse_reply_err(req, pi->inode.isDirectory() ? EISDIR : EINVAL);
+        return;
+      }
       auto file = pi->inode.asFile();
       auto chunkSize = file.layout.chunkSize;
       auto routingInfo = d.mgmtdClient->getRoutingInfo();
