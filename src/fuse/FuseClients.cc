@@ -305,7 +305,7 @@ CoTask<void> FuseClients::ioRingWorker(int i, int ths) {
                 memcpy(id.data, arg.bufId, sizeof(id.data));
 
                 std::shared_ptr<lib::ShmBuf> shm;
-                if (i && id == lastId) {
+                if (lastShm && id == lastId) {
                   shm = lastShm;
                 } else {
                   auto it = iovs.shmsById.find(id);
@@ -319,13 +319,16 @@ CoTask<void> FuseClients::ioRingWorker(int i, int ths) {
                   if (!shm) {
                     bufs.emplace_back(makeError(StatusCode::kInvalidArg, "buf id not found"));
                     continue;
-                  } else if (shm->size < arg.bufOff + arg.ioLen) {
-                    bufs.emplace_back(makeError(StatusCode::kInvalidArg, "invalid buf off and/or io len"));
-                    continue;
                   }
 
                   lastId = id;
                   lastShm = shm;
+                }
+
+                // check every io, including those reusing the previous buf
+                if (arg.bufOff >= shm->size || arg.ioLen > shm->size - arg.bufOff) {
+                  bufs.emplace_back(makeError(StatusCode::kInvalidArg, "invalid buf off and/or io len"));
+                  continue;
                 }
 
                 bufs.emplace_back(lib::ShmBufForIO(std::move(shm), arg.bufOff));

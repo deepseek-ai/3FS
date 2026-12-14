@@ -120,6 +120,8 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
   }
   std::vector<IoRingJob> jobsToProc(int maxJobs);
   int cqeCount() const { return (cqeHead.load() + entries - cqeTail.load()) % entries; }
+  // the head and tail markers live in shm that the client can write
+  bool validMarker(int32_t m) const { return m >= 0 && m < entries; }
   CoTask<void> process(
       int spt,
       int toProc,
@@ -186,10 +188,16 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
   AvailSlots slots;
 
  private:
-  int sqeCount() const { return (sqeHead.load() + entries - sqeProcTail_) % entries; }
+  int sqeCount() const {
+    auto h = sqeHead.load();
+    if (!validMarker(h)) {
+      return 0;
+    }
+    return (h + entries - sqeProcTail_) % entries;
+  }
   [[nodiscard]] bool addCqe(int idx, ssize_t res, const void *userdata) {
-    auto h = cqeHead.load();
-    if ((h + 1) % entries == cqeTail.load()) {
+    auto h = cqeHead.load(), t = cqeTail.load();
+    if (!validMarker(h) || !validMarker(t) || (h + 1) % entries == t) {
       return false;
     }
 

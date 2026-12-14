@@ -19,7 +19,13 @@ std::vector<IoRingJob> IoRing::jobsToProc(int maxJobs) {
   auto spt = sqeProcTail_;
   auto sqes = sqeCount();
 
-  auto cqeAvail = entries - 1 - processing_ - cqeCount();
+  auto ch = cqeHead.load(), ct = cqeTail.load();
+  if (!validMarker(ch) || !validMarker(ct)) {
+    // the client broke the cqe markers, there is nowhere to put results
+    XLOGF_EVERY_MS(ERR, 1000, "ioring {} cqe head {} or tail {} out of range [0, {})", name, ch, ct, entries);
+    return jobs;
+  }
+  auto cqeAvail = entries - 1 - processing_ - (ch + entries - ct) % entries;
   while (sqes && (int)jobs.size() < maxJobs) {
     int toProc;
     if (ioDepth > 0) {
@@ -92,6 +98,19 @@ CoTask<void> IoRing::process(
 
   auto &config = userConfig.getConfig(userInfo_);
 
+  // the sqes and io args are in shm that the client can change at any time,
+  // so read them once and only use the copies below
+  std::vector<IoSqe> sqes(toProc);
+  std::vector<IoArgs> ioArgs(toProc);
+  std::vector<IoSqe> argSqes(toProc);  // indexes into ioArgs, for the lookups
+  std::vector<bool> validIdx(toProc);
+  for (int i = 0; i < toProc; ++i) {
+    sqes[i] = sqeSection[(spt + i) % entries];
+    validIdx[i] = sqes[i].index >= 0 && sqes[i].index < entries;
+    ioArgs[i] = validIdx[i] ? ringSection[sqes[i].index] : IoArgs{};
+    argSqes[i] = IoSqe{i, nullptr};
+  }
+
   std::vector<ssize_t> res;
   if (!forRead_ && config.readonly()) {
     res = std::vector<ssize_t>(toProc, static_cast<ssize_t>(-StatusCode::kReadOnlyMode));
@@ -104,16 +123,18 @@ CoTask<void> IoRing::process(
 
     std::vector<std::shared_ptr<RcInode>> inodes;
     inodes.reserve(toProc);
-    lookupFiles(inodes, ringSection, sqeSection + spt, std::min(toProc, entries - spt));
-    if ((int)inodes.size() < toProc) {
-      lookupFiles(inodes, ringSection, sqeSection, toProc - (int)inodes.size());
-    }
+    lookupFiles(inodes, ioArgs.data(), argSqes.data(), toProc);
 
     std::vector<Result<lib::ShmBufForIO>> bufs;
     bufs.reserve(toProc);
-    lookupBufs(bufs, ringSection, sqeSection + spt, std::min(toProc, entries - spt));
-    if ((int)bufs.size() < toProc) {
-      lookupBufs(bufs, ringSection, sqeSection, toProc - (int)bufs.size());
+    lookupBufs(bufs, ioArgs.data(), argSqes.data(), toProc);
+
+    for (int i = 0; i < toProc; ++i) {
+      if (!validIdx[i]) {
+        XLOGF_EVERY_MS(ERR, 1000, "ioring {} sqe index {} out of range [0, {})", name, sqes[i].index, entries);
+        res[i] = -static_cast<ssize_t>(StatusCode::kInvalidArg);
+        inodes[i].reset();
+      }
     }
 
     lib::agent::PioV ioExec(storageClient, config.chunk_size_limit(), res);
@@ -123,10 +144,11 @@ CoTask<void> IoRing::process(
     }
 
     for (int i = 0; i < toProc; ++i) {
-      auto idx = (spt + i) % entries;
-      auto sqe = sqeSection[idx];
+      if (!validIdx[i]) {
+        continue;
+      }
 
-      const auto &args = ringSection[sqe.index];
+      const auto &args = ioArgs[i];
 
       ++iod;
       totalBytes += args.ioLen;
@@ -212,20 +234,12 @@ CoTask<void> IoRing::process(
         if (!inode) {
           continue;
         }
-        auto sqe = sqeSection[(spt + i) % entries];
-        auto off = ringSection[sqe.index].fileOff;
-        auto r = res[i];
-        inode->finishWrite(userInfo_.uid, truncateVers[i], off, r);
+        inode->finishWrite(userInfo_.uid, truncateVers[i], ioArgs[i].fileOff, res[i]);
       }
     }
   }
 
   auto newSpt = (spt + toProc) % entries;
-
-  std::vector<IoSqe> sqes(toProc);
-  for (int i = 0; i < toProc; ++i) {
-    sqes[i] = sqeSection[(spt + i) % entries];
-  }
 
   {
     // lock for between threads (io workers)
@@ -261,7 +275,14 @@ CoTask<void> IoRing::process(
       auto r = res[i];
       auto addRes = addCqe(sqe.index, r >= 0 ? r : -static_cast<ssize_t>(StatusCode::toErrno(-r)), sqe.userdata);
       if (!addRes) {
-        XLOGF(FATAL, "failed to add cqe");
+        // the client changed the cqe head/tail markers; drop the result instead of aborting the daemon
+        XLOGF_EVERY_MS(ERR,
+                       1000,
+                       "ioring {} failed to add cqe for sqe index {}, cqe head {} tail {}",
+                       name,
+                       sqe.index,
+                       cqeHead.load(),
+                       cqeTail.load());
       }
     }
 
