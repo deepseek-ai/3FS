@@ -1928,6 +1928,24 @@ void hf3fs_ioctl(fuse_req_t req,
   }
 
   auto userInfo = UserInfo(flat::Uid(fuse_req_ctx(req)->uid), flat::Gid(fuse_req_ctx(req)->gid), d.fuseToken);
+
+  // ioctls that change the file system honor readonly mode, like unlink, rename, link and setattr do
+  switch (cmd) {
+    case FS_IOC_SETFLAGS:
+    case hf3fs::lib::fuse::HF3FS_IOC_RECURSIVE_RM:
+    case hf3fs::lib::fuse::HF3FS_IOC_HARDLINK:
+    case hf3fs::lib::fuse::HF3FS_IOC_PUNCH_HOLE:
+    case hf3fs::lib::fuse::HF3FS_IOC_MOVE:
+    case hf3fs::lib::fuse::HF3FS_IOC_REMOVE:
+      if (d.userConfig.getConfig(userInfo).readonly()) {
+        fuse_reply_err(req, EROFS);
+        return;
+      }
+      break;
+    default:
+      break;
+  }
+
   switch (cmd) {
     case FS_IOC_GETFLAGS: {
       if (out_bufsz < sizeof(int)) {
