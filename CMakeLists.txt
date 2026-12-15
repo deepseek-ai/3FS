@@ -103,6 +103,13 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     add_compile_options(-march=armv8-a+crc)
     message(STATUS "ARM architecture detected, linking with compiler-rt and libgcc.")
     add_link_options("-rtlib=compiler-rt" "-unwindlib=libgcc")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+        # Clang 14 and 15 on aarch64 can keep the stack address of fmt's argument array in a coroutine frame
+        # and pass it to fmt::vformat after the coroutine resumes on a different stack (e.g. another thread).
+        # Keeping fmt's FMT_INLINE functions (fmt::format among them) out of line keeps that array out of
+        # coroutine frames.
+        add_compile_definitions("FMT_INLINE=inline __attribute__((noinline))")
+    endif()
 endif()
 add_compile_definitions(ROCKSDB_NAMESPACE=rocksdb_internal)
 include(cmake/Sanitizers.cmake)
