@@ -776,14 +776,23 @@ int hf3fs_hardlink(const char *target, const char *link_name) {
   }
   SCOPE_EXIT { close(fd); };
   std::filesystem::path link_path(link_name);
-  hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg arg;
+  auto filename = link_path.filename().native();
+  if (filename.size() > sizeof(hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg::str)) {
+    return ENAMETOOLONG;
+  }
+  auto parent = link_path.parent_path();
+  if (parent.empty()) {
+    parent = ".";
+  }
+  hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg arg{};
   struct stat buf;
-  auto res = stat(link_path.parent_path().c_str(), &buf);
+  auto res = stat(parent.c_str(), &buf);
   if (res != 0) {
     return errno;
   }
   arg.ino = buf.st_ino;
-  strcpy(arg.str, link_path.filename().c_str());
+  // a name of exactly NAME_MAX bytes fills str without a terminating NUL, the fuse side reads at most NAME_MAX bytes
+  memcpy(arg.str, filename.data(), filename.size());
   res = ioctl(fd, hf3fs::lib::fuse::HF3FS_IOC_HARDLINK, &arg);
   if (res != 0) {
     return errno;
