@@ -2049,15 +2049,24 @@ void hf3fs_ioctl(fuse_req_t req,
       break;
     }
     case hf3fs::lib::fuse::HF3FS_IOC_HARDLINK: {
-      auto newParent = InodeId(((hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)in_buf)->ino);
-      const char *name = ((hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)in_buf)->str;
-      auto res =
-          withRequestInfo(req, d.metaClient->hardLink(userInfo, ino, std::nullopt, newParent, Path(name), false));
+      if (in_bufsz != sizeof(hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg)) {
+        fuse_reply_err(req, EINVAL);
+        return;
+      }
+      auto link = (const hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)(in_buf);
+      // link->ino is the st_ino the caller got from stat(), map it back like MOVE and REMOVE do
+      auto newParent = real_ino(link->ino);
+      auto name = Path(getCString(link->str, NAME_MAX));
+      auto res = withRequestInfo(req, d.metaClient->hardLink(userInfo, ino, std::nullopt, newParent, name, false));
       if (res.hasError()) {
         handle_error(req, res);
-      } else {
-        fuse_reply_ioctl(req, 0, nullptr, 0);
+        return;
       }
+      // drop a cached negative dentry, otherwise the new link stays invisible for up to negative_timeout
+      d.notifyInvalExec->add([newParent, name, req]() {
+        notify_inval_entry(newParent, name.string());
+        fuse_reply_ioctl(req, 0, nullptr, 0);
+      });
       break;
     }
     case hf3fs::lib::fuse::HF3FS_IOC_PUNCH_HOLE: {
