@@ -83,13 +83,12 @@ impl Trash {
             OFlag::O_RDONLY | OFlag::O_DIRECTORY,
             nix::sys::stat::Mode::empty(),
         )
-        .map_err(|err| {
+        .inspect_err(|&err| {
             error!(
                 "open trash directory {:?} failed, error {}",
                 path.as_ref(),
                 err
             );
-            err
         })?;
 
         // try stat trash directory and check user
@@ -109,8 +108,9 @@ impl Trash {
         // ioctl to check magic number, magic number must match
         let mut magic_number: u32 = 0;
         unsafe {
-            ioctl_get_magic(trash_dir.as_raw_fd(), &mut magic_number)
-                .expect(&format!("trash directory {:?} not on 3fs", path.as_ref()));
+            ioctl_get_magic(trash_dir.as_raw_fd(), &mut magic_number).inspect_err(|&err| {
+                error!("trash directory {:?} not on 3fs: {}", path.as_ref(), err);
+            })?;
         }
         if magic_number != HF3FS_MAGIC_NUM {
             error!(
@@ -125,36 +125,37 @@ impl Trash {
         // get ioctl version
         let mut version: u32 = 0;
         unsafe {
-            ioctl_get_version(trash_dir.as_raw_fd(), &mut version)
-                .expect("get ioctl version failed, should update fuse version");
+            ioctl_get_version(trash_dir.as_raw_fd(), &mut version).inspect_err(|&err| {
+                error!(
+                    "get ioctl version failed, should update fuse version: {}",
+                    err
+                );
+            })?;
         }
 
-        return Ok(Trash {
+        Ok(Trash {
             user: Uid::from_raw(user),
             user_name: user_name.to_string(),
             path: path.as_ref().to_owned(),
             dir: trash_dir,
             dir_stat: trash_stat,
-        });
+        })
     }
 
     pub fn clean(self, clean_unknown: bool) -> nix::Result<usize> {
         assert!(!clean_unknown);
 
-        let dir_fd = unistd::dup(self.dir.as_raw_fd()).map_err(|err| {
+        let dir_fd = unistd::dup(self.dir.as_raw_fd()).inspect_err(|&err| {
             error!("trash directory {:?} dup fd failed, {}", self.path, err);
-            err
         })?;
-        let dir = Dir::from_fd(dir_fd).map_err(|err| {
+        let dir = Dir::from_fd(dir_fd).inspect_err(|&err| {
             error!("trash directory {:?} from fd failed, {}", self.path, err);
-            err
         })?;
 
         let mut removed = 0;
         for entry in dir {
-            let entry = entry.map_err(|err| {
+            let entry = entry.inspect_err(|&err| {
                 error!("scan trash directory {:?} failed, error {}", self.path, err);
-                err
             })?;
             trace!(
                 "scan trash directory {:?}, found {:?}",
@@ -178,7 +179,7 @@ impl Trash {
 
     fn clean_if_expired(&self, entry: &dir::Entry) -> bool {
         let entry_name = entry.file_name();
-        match Self::check_item(&entry) {
+        match Self::check_item(entry) {
             Ok(expired) => {
                 if !expired {
                     trace!(
@@ -195,14 +196,14 @@ impl Trash {
                             "trash directory {:?}, item {:?} removed",
                             self.path, entry_name
                         );
-                        return true;
+                        true
                     }
                     Err(errno) => {
                         error!(
                             "trash directory {:?}, item {:?} remove failed {}",
                             self.path, entry_name, errno
                         );
-                        return false;
+                        false
                     }
                 }
             }
@@ -214,7 +215,7 @@ impl Trash {
                     msg
                 );
                 // todo!(support clean unknown)
-                return false;
+                false
             }
         }
     }
@@ -230,7 +231,7 @@ impl Trash {
             None => return Err("unknown file type".to_string()),
         }
         let name = entry.file_name().to_str();
-        if let Err(_) = name {
+        if name.is_err() {
             return Err("not utf8".to_string());
         }
         let name = name.unwrap();
@@ -253,11 +254,9 @@ impl Trash {
                     expire_time,
                     now > expire_time
                 );
-                return Ok(now > expire_time);
+                Ok(now > expire_time)
             }
-            _ => {
-                return Err("invalid name".to_string());
-            }
+            _ => Err("invalid name".to_string()),
         }
     }
 
@@ -347,7 +346,7 @@ impl Trash {
                 remove_arg.name.as_mut_ptr(),
                 file_name.len(),
             );
-            hf3fs_ioctl_remove(self.dir.as_raw_fd(), &mut remove_arg)
+            hf3fs_ioctl_remove(self.dir.as_raw_fd(), &remove_arg)
         };
         info!(
             target: "event",
@@ -361,7 +360,7 @@ impl Trash {
             }
         );
 
-        return ret.map(|_| ());
+        ret.map(|_| ())
     }
 }
 
@@ -371,23 +370,43 @@ struct UserContext {
 }
 
 impl UserContext {
-    pub fn new(uid: Uid, gid: Gid) -> UserContext {
+    pub fn new(uid: Uid, gid: Gid) -> nix::Result<UserContext> {
         assert_ne!(uid, Uid::from_raw(0));
         assert_ne!(gid, Gid::from_raw(0));
 
         let orig_uid = geteuid();
         let orig_gid = getegid();
 
-        setegid(gid).expect("setegid failed, should be root or has CAP_SETUID");
-        seteuid(uid).expect("seteuid failed, should be root or has CAP_SETGID");
-        UserContext { orig_uid, orig_gid }
+        if let Err(err) = setegid(gid) {
+            error!("setegid({}) failed: {}", gid, err);
+            return Err(err);
+        }
+        if let Err(err) = seteuid(uid) {
+            // Restore the group id before propagating, otherwise the caller
+            // would continue with a partially changed credential set.
+            if let Err(restore_err) = setegid(orig_gid) {
+                error!(
+                    "restore egid({}) failed after seteuid({}) error: {}",
+                    orig_gid, uid, restore_err
+                );
+            }
+            error!("seteuid({}) failed: {}", uid, err);
+            return Err(err);
+        }
+        Ok(UserContext { orig_uid, orig_gid })
     }
 }
 
 impl Drop for UserContext {
     fn drop(&mut self) {
-        seteuid(self.orig_uid).expect("restore euid failed");
-        setegid(self.orig_gid).expect("restore egid failed");
+        // `Drop` cannot return an error. Log instead of panicking so a failed
+        // restore does not take down the whole cleaner process.
+        if let Err(err) = seteuid(self.orig_uid) {
+            error!("restore euid({}) failed: {}", self.orig_uid, err);
+        }
+        if let Err(err) = setegid(self.orig_gid) {
+            error!("restore egid({}) failed: {}", self.orig_gid, err);
+        }
     }
 }
 
@@ -398,9 +417,8 @@ fn scan_trash<P: AsRef<Path>>(trash_root: &P) -> nix::Result<()> {
         OFlag::O_DIRECTORY | OFlag::O_RDONLY,
         nix::sys::stat::Mode::empty(),
     )
-    .map_err(|err| {
+    .inspect_err(|err| {
         error!("open trash root {:?} failed, {}", trash_root, err);
-        err
     })?;
 
     let dir_fd = dir.as_raw_fd();
@@ -414,9 +432,8 @@ fn scan_trash<P: AsRef<Path>>(trash_root: &P) -> nix::Result<()> {
     }
 
     for entry in dir.iter() {
-        let entry = entry.map_err(|err| {
+        let entry = entry.inspect_err(|err| {
             error!("scan trash root {:?} failed, {}", trash_root, err);
-            err
         })?;
 
         let entry_name = match entry.file_name().to_str() {
@@ -461,10 +478,19 @@ fn scan_trash<P: AsRef<Path>>(trash_root: &P) -> nix::Result<()> {
         }
 
         // create user context
-        let _user_ctx = UserContext::new(
+        let _user_ctx = match UserContext::new(
             Uid::from_raw(entry_stat.st_uid),
             Gid::from_raw(entry_stat.st_gid),
-        );
+        ) {
+            Ok(ctx) => ctx,
+            Err(err) => {
+                error!(
+                    "switch to user {}:{} for trash directory {:?} failed, {}",
+                    entry_stat.st_uid, entry_stat.st_gid, entry_name, err
+                );
+                continue;
+            }
+        };
 
         // open trash
         let trash = match Trash::open(entry_stat.st_uid, entry_name, trash_root.join(entry_name)) {
@@ -526,6 +552,21 @@ mod tests {
 
         assert_eq!(geteuid(), orig_uid);
         assert_eq!(getegid(), orig_gid);
+    }
+
+    #[test]
+    fn test_user_context_setegid_error_is_returned() {
+        // Root can switch to any gid, so this test only makes sense for an
+        // unprivileged process. Run the test binary via setpriv to exercise it.
+        if geteuid() == Uid::from_raw(0) {
+            return;
+        }
+
+        let err = match UserContext::new(Uid::from_raw(1), Gid::from_raw(1)) {
+            Ok(_) => panic!("setegid should have failed for an unprivileged process"),
+            Err(err) => err,
+        };
+        assert_eq!(err, nix::Error::EPERM);
     }
 
     #[test]
@@ -610,7 +651,10 @@ mod tests {
         // pattern is a valid value for it.
         let entry: nix::dir::Entry = unsafe { std::mem::zeroed() };
         assert_eq!(entry.file_type(), None);
-        assert_eq!(Trash::check_item(&entry), Err("unknown file type".to_string()));
+        assert_eq!(
+            Trash::check_item(&entry),
+            Err("unknown file type".to_string())
+        );
         assert_eq!(DirEntry::new(entry).ftype, 0);
     }
 }
