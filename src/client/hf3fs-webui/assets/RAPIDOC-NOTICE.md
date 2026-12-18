@@ -1,6 +1,6 @@
 # Vendored RapiDoc assets
 
-The API reference page (`/api-docs/`) is rendered by [RapiDoc](https://rapidocweb.com/).
+The API reference page (`/api-docs/`) is rendered by [RapiDoc](https://rapidocui.com/).
 Its browser bundle is committed here and embedded into the `hf3fs-webui` binary
 with `include_bytes!`, so the page works without internet access and without a
 CDN dependency.
