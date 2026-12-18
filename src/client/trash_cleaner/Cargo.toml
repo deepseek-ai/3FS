@@ -13,7 +13,6 @@ tracing = "0"
 tracing-appender = "0"
 tracing-subscriber = { version = "0", features = ["fmt", "json", "chrono"] }
 libc = "0"
-scopeguard = "0"
 nix = { version = "0", features = ["fs", "ioctl", "dir", "user"]}
 chrono = "0"
 serde = { version = "1", features = ["derive"] }
