@@ -1,0 +1,37 @@
+[[server.base.groups]]
+listener.listen_port = 8030
+
+[[server.base.groups]]
+network_type = 'LOCAL'
+listener.listen_port = 9030
+
+[server.service]
+enable_gc = true
+enable_evict = false
+gc_scan_interval = '5min'
+gc_list_batch_size = 65536
+gc_scan_batch_size = 65536
+gc_delete_batch_size = 16
+secondary_ts_valid_duration = '60min'
+mgmtd_client.mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']
+gc_pool.threads_num = 4
+gc_pool.coroutines_num = 8
+gc_delete_batch_window.enable = false
+
+[server.service.kvcache_client]
+read_retry = { init_wait_time = '15s', max_wait_time = '30s', max_retry_time = '30s' }
+txn_retry = { init_wait_time = '15s', max_wait_time = '30s', max_retry_time = '30s' }
+write_retry = { init_wait_time = '15s', max_wait_time = '30s', max_retry_time = '30s' }
+
+[[server.service.kvcache_client.table_configs]]
+# Keep this table identical in admin_cli.toml, kvcache.toml and gc_worker_main.toml.
+name = 'bench_demo'
+chain_mapper = 'hash_v3'
+chains_per_tree = 4
+cr_chain_table_id = 1
+cr_chain_table_version = 1
+direct_write_ec_threshold = '64KB'
+# With one target per CR chain, probe the data alongside the metadata.
+read_update_all_replicas_access_ts = false
+read_cr_buffer_size = '4KB'
+enable_checksum_on_read = true

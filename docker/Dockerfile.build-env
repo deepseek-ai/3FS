@@ -1,0 +1,199 @@
+# 3FS build environment (Ubuntu 24.04)
+#
+# Toolchain: clang-18 / lld-18, Rust (rustup, pinned), CMake + Ninja + Meson,
+# autotools, Python 3.12, and the system libraries required by the project and
+# its in-tree third-party dependencies (folly, rocksdb, Arrow, libfuse, ...).
+#
+# Build & push:
+#   docker build -f Dockerfile.build-env -t 3fs-build-env:dev .
+#   docker push 3fs-build-env:dev
+#
+# Run against a checkout:
+#   docker run --rm -it -v "$PWD":/workspace -w /workspace \
+#     3fs-build-env:dev bash
+#
+# Build arguments (override e.g. to use a local registry/mirror):
+#   BASE_IMAGE           base Ubuntu image (default: docker.io/library/ubuntu:24.04)
+#   RUSTUP_INIT_URL      rustup-init script URL (default: https://sh.rustup.rs)
+#   RUSTUP_DIST_SERVER   Rust toolchain distribution server
+#   RUSTUP_UPDATE_ROOT   rustup update root
+#   RUST_VERSION         Rust toolchain version (default: 1.100.1)
+#   UV_RELEASE_URL       uv release base URL (default: https://github.com/astral-sh/uv/releases/download)
+#   UV_VERSION           uv version (default: 0.13.5)
+
+ARG BASE_IMAGE=docker.io/library/ubuntu:24.04
+ARG RUSTUP_INIT_URL=https://sh.rustup.rs
+ARG RUSTUP_DIST_SERVER=https://static.rust-lang.org
+ARG RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup
+ARG UV_RELEASE_URL=https://github.com/astral-sh/uv/releases/download
+ARG UV_VERSION=0.13.5
+
+FROM ${BASE_IMAGE}
+
+ARG BASE_IMAGE
+ARG RUSTUP_INIT_URL
+ARG RUSTUP_DIST_SERVER
+ARG RUSTUP_UPDATE_ROOT
+ARG UV_RELEASE_URL
+ARG UV_VERSION
+
+LABEL org.opencontainers.image.title="3fs-build-env" \
+      org.opencontainers.image.description="Build environment for 3FS (Ubuntu 24.04, clang-18, Rust)" \
+      org.opencontainers.image.version="dev" \
+      org.opencontainers.image.base.name="${BASE_IMAGE}"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    CC=clang-18 \
+    CXX=clang++-18 \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# ---------------------------------------------------------------------------
+# System packages
+# ---------------------------------------------------------------------------
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        # Compilers, linkers and LLVM tooling (clang-18 / lld-18 / format / tidy / lsp / coverage)
+        clang-18 \
+        lld \
+        lld-18 \
+        clang-format-18 \
+        clang-tidy-18 \
+        clangd-18 \
+        llvm-18 \
+        libclang-rt-18-dev \
+        # GCC 13 toolchain as fallback (also supplies the libstdc++ headers and
+        # runtime clang-18 uses); clang-18 remains the default via CC/CXX.
+        gcc \
+        g++ \
+        libc6-dev \
+        make \
+        binutils \
+        # Build systems and code generation
+        cmake \
+        ninja-build \
+        meson \
+        pkg-config \
+        autoconf \
+        automake \
+        libtool \
+        m4 \
+        nasm \
+        gettext \
+        gettext-base \
+        patch \
+        time \
+        ccache \
+        parallel \
+        # Version control and downloaders
+        git \
+        git-lfs \
+        openssh-client \
+        ca-certificates \
+        curl \
+        wget \
+        tar \
+        gzip \
+        bzip2 \
+        xz-utils \
+        unzip \
+        file \
+        # Python (project bindings, wheel packaging and test helpers)
+        python3 \
+        python3-dev \
+        python3-venv \
+        python3-pip \
+        python3-setuptools \
+        python3-wheel \
+        python3-build \
+        python3-numpy \
+        python3-requests \
+        python3-yaml \
+        # C/C++ libraries required by the project and its third-party deps
+        libbz2-dev \
+        libcap-dev \
+        libdwarf-dev \
+        libdouble-conversion-dev \
+        libevent-dev \
+        libgf-complete1t64 \
+        libgoogle-perftools-dev \
+        google-perftools \
+        libibverbs-dev \
+        libjerasure2 \
+        librdmacm-dev \
+        liblz4-dev \
+        liblzma-dev \
+        libnl-3-dev \
+        libnl-genl-3-dev \
+        libnuma-dev \
+        libpq-dev \
+        libpqxx-dev \
+        libsodium-dev \
+        libsnappy-dev \
+        libssl-dev \
+        zlib1g-dev \
+        # Debugging / inspection helpers
+        gdb \
+        lldb-18 \
+        strace \
+        lsof \
+        iproute2 \
+        procps \
+        psmisc \
+        less \
+        vim-tiny \
+        sudo \
+    && rm -rf /var/lib/apt/lists/*
+
+# Default compiler is clang-18: CC/CXX above, and cc/c++/clang/clang++ all
+# resolve to clang-18/clang++-18. clang uses the system GCC 13 libstdc++
+# headers and runtime (installed as clang-18 dependencies).
+RUN ln -sf /usr/bin/clang-18 /usr/bin/clang \
+    && ln -sf /usr/bin/clang++-18 /usr/bin/clang++ \
+    && ln -sf /usr/bin/clang-18 /usr/bin/cc \
+    && ln -sf /usr/bin/clang++-18 /usr/bin/c++ \
+    && ln -sf /usr/bin/clang-format-18 /usr/bin/clang-format \
+    && ln -sf /usr/bin/clang-tidy-18 /usr/bin/clang-tidy \
+    && ln -sf /usr/bin/clangd-18 /usr/bin/clangd \
+    && ln -sf /usr/bin/ld.lld-18 /usr/bin/ld.lld \
+    && clang++-18 -v -x c++ /dev/null -fsyntax-only 2>&1 | grep -F "Selected GCC installation: /usr/bin/../lib/gcc/$(uname -m)-linux-gnu/13"
+
+# ---------------------------------------------------------------------------
+# Rust toolchain (pinned; Cargo.lock is version 4)
+# ---------------------------------------------------------------------------
+ARG RUST_VERSION=1.100.1
+RUN curl -fL --proto '=https' --tlsv1.2 -sS \
+        --connect-timeout 15 --max-time 120 \
+        --retry 5 --retry-delay 3 --retry-all-errors \
+        "${RUSTUP_INIT_URL}" -o /tmp/rustup-init.sh \
+    && export RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER}" \
+              RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT}" \
+    && bash /tmp/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}" \
+    && rustup component add rustfmt clippy \
+    && rm -f /tmp/rustup-init.sh \
+    && rustc -vV \
+    && cargo --version
+
+# ---------------------------------------------------------------------------
+# uv (Python environment and tool runner for wheel repair / PEP 668 isolation)
+# ---------------------------------------------------------------------------
+RUN curl -fL --proto '=https' --tlsv1.2 -sS \
+        --connect-timeout 15 --max-time 120 \
+        --retry 5 --retry-delay 3 --retry-all-errors \
+        "https://astral.sh/uv/${UV_VERSION}/install.sh" -o /tmp/uv-install.sh \
+    && env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 \
+           UV_DOWNLOAD_URL="${UV_RELEASE_URL%/}/${UV_VERSION}" \
+           sh /tmp/uv-install.sh \
+    && rm -f /tmp/uv-install.sh \
+    && uv --version
+
+# Allow git to operate on bind-mounted checkouts owned by another UID.
+RUN git config --system --add safe.directory '*' \
+    && git lfs install --system
+
+WORKDIR /workspace
+
+CMD ["/bin/bash"]

@@ -1,0 +1,20 @@
+[Unit]
+Description=3FS ec_worker_main Server (NUMA %i)
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+LimitCORE=infinity
+TimeoutStopSec=5m
+Restart=on-failure
+RestartSec=5s
+LogsDirectory=hf3fs
+WorkingDirectory=/var/log/hf3fs
+Environment="LD_LIBRARY_PATH=/opt/hf3fs/lib"
+ExecStart=/usr/bin/numactl -N %i -m %i /opt/hf3fs/bin/ec_worker_main --launcher_cfg /opt/hf3fs/etc/ec_worker_main_launcher.toml --app_cfg /opt/hf3fs/etc/numa%i/ec_worker_main_app.toml --cfg_persist_prefix /var/log/hf3fs/ec_worker_main_%i.toml
+
+[Install]
+WantedBy=multi-user.target

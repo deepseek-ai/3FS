@@ -1,0 +1,82 @@
+# Set DEMO_DIR to a copy of deploy/demo/fs/ prepared on local O_DIRECT-capable storage.
+# Optional overrides: IMAGE_PREFIX (include trailing slash), TAG=dev, FDB_TAG=7.1.11
+# (7.3.68 on ARM64), FDB_CLUSTER_FILE_CONTENTS=demo:demo3fs@127.0.0.1:4500,
+# STORAGE_SECCOMP=unconfined (or path to a seccomp JSON allowing io_uring_*),
+# WEBUI_LISTEN=127.0.0.1:8080.
+x-rdma-common: &rdma-common
+  network_mode: host
+  working_dir: /demo
+  cap_add: [IPC_LOCK]
+  devices:
+    - /dev/infiniband:/dev/infiniband
+  ulimits:
+    memlock: {soft: -1, hard: -1}
+    nofile: {soft: 1048576, hard: 1048576}
+  volumes:
+    - "${DEMO_DIR:?Set DEMO_DIR to your prepared demo directory}:/demo"
+
+services:
+  fdb:
+    image: foundationdb/foundationdb:${FDB_TAG:-7.1.11}
+    ports:
+      - "127.0.0.1:4500:4500"
+    environment:
+      # Advertise 127.0.0.1 to host-networked 3FS services while listening on 0.0.0.0 inside the container.
+      FDB_NETWORKING_MODE: host
+      FDB_PORT: "4500"
+      FDB_CLUSTER_FILE_CONTENTS: "${FDB_CLUSTER_FILE_CONTENTS:-demo:demo3fs@127.0.0.1:4500}"
+
+  mgmtd:
+    <<: *rdma-common
+    image: ${IMAGE_PREFIX:-}3fs-mgmtd:${TAG:-dev}
+    depends_on: [fdb]
+    command: ["--app_config.node_id=1", "--launcher_cfg", "mgmtd_main_launcher.toml", "--cfg", "mgmtd_main.toml"]
+
+  storage:
+    <<: *rdma-common
+    image: ${IMAGE_PREFIX:-}3fs-storage:${TAG:-dev}
+    depends_on: [mgmtd]
+    security_opt:
+      - "seccomp=${STORAGE_SECCOMP:-unconfined}"
+    command: ["--app_config.node_id=10001", "--launcher_cfg", "server_launcher.toml", "--cfg", "storage_main.toml"]
+
+  meta:
+    <<: *rdma-common
+    image: ${IMAGE_PREFIX:-}3fs-meta:${TAG:-dev}
+    depends_on: [mgmtd, storage]
+    command: ["--app_config.node_id=51", "--launcher_cfg", "server_launcher.toml", "--cfg", "meta_main.toml"]
+
+  fuse:
+    <<: *rdma-common
+    image: ${IMAGE_PREFIX:-}3fs-fuse:${TAG:-dev}
+    depends_on: [meta]
+    environment:
+      PWD: /demo
+    cap_add: [IPC_LOCK, SYS_ADMIN]
+    security_opt:
+      - "apparmor:unconfined"
+    devices:
+      - /dev/infiniband:/dev/infiniband
+      - /dev/fuse:/dev/fuse
+    volumes:
+      - "${DEMO_DIR:?Set DEMO_DIR to your prepared demo directory}:/demo"
+      - type: bind
+        source: "${DEMO_DIR:?Set DEMO_DIR to your prepared demo directory}/mnt"
+        target: /demo/mnt
+        bind:
+          propagation: rshared
+    command: ["--launcher_cfg", "hf3fs_fuse_main_launcher.toml", "--cfg", "hf3fs_fuse_main.toml"]
+
+  webui:
+    image: ${IMAGE_PREFIX:-}3fs-webui:${TAG:-dev}
+    depends_on: [mgmtd]
+    ports:
+      - "${WEBUI_LISTEN:-127.0.0.1:8080}:8080"
+    volumes:
+      - "${DEMO_DIR:?Set DEMO_DIR to your prepared demo directory}/webui:/data"
+    command: ["--data-dir", "/data", "--listen", "0.0.0.0:8080"]
+
+  admin-cli:
+    <<: *rdma-common
+    image: ${IMAGE_PREFIX:-}3fs-admin-cli:${TAG:-dev}
+    profiles: [tools]

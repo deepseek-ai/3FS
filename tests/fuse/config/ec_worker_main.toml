@@ -1,0 +1,32 @@
+[[common.log.categories]]
+categories = [ '.' ]
+handlers = [ 'normal' ]
+
+[[common.log.handlers]]
+async = true
+name = 'normal'
+start_level = 'NONE'
+writer_type = 'FILE'
+file_path = '{{ env.LOG_FILE }}'
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = {{ env.PORT }}
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = 0
+
+[server.service.ec_convert]
+chunk_scan_interval = '200ms'
+min_convert_size = '128KB'
+convert_older_than = '1s'
+
+[server.service.mgmtd_client]
+mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+
+[server.service.storage_client]
+shuffle_ec_chains = true
+
+[server.service.kv_engine.fdb]
+clusterFile = '${FDB_UNITTEST_CLUSTER}'

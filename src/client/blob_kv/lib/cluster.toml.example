@@ -1,0 +1,25 @@
+# Deployment settings and table creation defaults. Save beside the service config.
+# Runtime budgets, batch limits and monitoring belong in the service config.
+
+key_cluster_id = "my-ssd-cluster"
+chunk_cluster_id = "" # empty/equal => use key cluster and key_mgmtd settings
+
+[key_mgmtd]
+mgmtd_server_addresses = ["RDMA://192.168.1.1:8000", "RDMA://192.168.1.2:8000"]
+
+[chunk_mgmtd]
+# Required only for a separate HDD cluster.
+mgmtd_server_addresses = []
+
+[blob_kv]
+# Fixed deployment route. Catalog uses the same key chains; changing the
+# key mapping requires migration, not a config reload.
+key_chain_table_id = 1
+key_chain_table_version = 1
+chunk_chain_table_id = 2
+chunk_chain_table_version = 1
+chunk_size = "16MB"
+# Defaults for newly created tables.
+# Named tables retain their recorded values when defaults change.
+footer_reserved = "128KB"
+max_value_size = "256MB"

@@ -1,0 +1,790 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Replication and verification progress, comparison results, failures and operation latency on storage hosts.",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Progress",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Remaining Targets",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, host, argMax(val, TIMESTAMP) AS targets\nFROM `${Deployment}`.counters\nWHERE metricName = 'storage.syncing.remaining_targets_count'\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, host\nORDER BY time, host"
+        }
+      ],
+      "description": "Last reported number of targets awaiting resync on each host. The reporter can omit zeros.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Remaining Chunks",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', instance, ' / ', if(empty(tag), 'Resync', tag),\n       if(metricName = 'storage.verify.remaining_chunks_count', ' scan', ' repair')) AS series,\n       argMax(val, TIMESTAMP) AS chunks\nFROM `${Deployment}`.counters\nWHERE metricName IN ('storage.syncing.remaining_chunks_count', 'storage.verify.remaining_chunks_count')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Scan and repair backlog per chain version. Paged resync reports pending repairs in the current metadata page. Zero values can be absent.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Completed Jobs",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', if(metricName = 'storage.verify.total', 'verify', 'resync')) AS series,\n       sum(val) AS jobs\nFROM `${Deployment}`.counters\nWHERE metricName IN ('storage.resync.total', 'storage.verify.total')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Completed resync and verification attempts per interval, including failures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Job Failures",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', instance, ' / ', if(metricName = 'storage.verify.fails', 'verify', 'resync'),\n              ' / ', statusCode) AS series, sum(val) AS failures\nFROM `${Deployment}`.counters\nWHERE metricName IN ('storage.resync.fails', 'storage.verify.fails')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Failed attempts by host, chain version and status code. Routing version mismatches are tracked separately.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Sync Comparisons",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Normal Sync",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', splitByChar('.', metricName)[-1]) AS series, sum(val) AS events\nFROM `${Deployment}`.counters\nWHERE metricName IN ('storage.syncing.chain_version_low', 'storage.syncing.remote_uncommitted', 'storage.syncing.local_uncommitted', 'storage.syncing.current_chain_is_writing', 'storage.syncing.remote_miss_count')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Comparison outcomes per interval during synchronization.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Abnormal Sync",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', splitByChar('.', metricName)[-1]) AS series, sum(val) AS events\nFROM `${Deployment}`.counters\nWHERE metricName IN ('storage.syncing.chain_version_high', 'storage.syncing.commit_version_mismatch', 'storage.resync.routing_version_mismatch')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Remote chain version anomalies, commit version mismatches and routing changes per interval.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Operation Details",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "${Operation} Operations",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, host, sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = '${Operation}.total'\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, host\nORDER BY time, host"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "ops",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "${Operation} In Flight",
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, host, max(in_flight) AS peak\nFROM (\n  SELECT TIMESTAMP, host, sum(val) AS in_flight\n  FROM `${Deployment}`.counters\nWHERE metricName = '${Operation}.current'\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\n  GROUP BY TIMESTAMP, host\n)\nGROUP BY time, host\nORDER BY time, host"
+        }
+      ],
+      "description": "Peak concurrent operations across chain versions per host and time interval.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "${Operation} Failures",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', statusCode) AS series, sum(val) / $__interval_s AS failures\nFROM `${Deployment}`.counters\nWHERE metricName = '${Operation}.fails'\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "ops",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "${Operation} Latency",
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "1s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(host, ' / ', if(metricName = '${Operation}.succ_latency', 'success', 'failure')) AS series,\n       sum(count * mean) / nullIf(sum(count), 0) AS weighted_mean, max(max) AS peak\nFROM `${Deployment}`.distributions\nWHERE metricName IN ('${Operation}.succ_latency', '${Operation}.fail_latency')\n  AND $__conditionalAll(host IN (${Host:singlequote}), $Host)\n  AND $__timeFilter(TIMESTAMP)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Sample-weighted mean and peak latency by host and outcome.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "ns",
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 41,
+  "tags": [
+    "3fs",
+    "storage",
+    "sync",
+    "verify"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Datasource (ClickHouse)",
+        "multi": false,
+        "name": "DS_CH",
+        "options": [],
+        "query": "grafana-clickhouse-datasource",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Deployment",
+        "multi": false,
+        "name": "Deployment",
+        "options": [],
+        "query": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "refresh": 1,
+        "regex": "",
+        "regexApplyTo": "value",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "name": "Host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "query": "SELECT DISTINCT host\nFROM `${Deployment}`.counters\nWHERE (metricName = 'storage.disk_info.capacity' OR metricName LIKE 'storage.syncing.%'\n       OR metricName LIKE 'storage.resync.%' OR metricName LIKE 'storage.verify.%')\n  AND $__timeFilter(TIMESTAMP)",
+        "definition": "SELECT DISTINCT host\nFROM `${Deployment}`.counters\nWHERE (metricName = 'storage.disk_info.capacity' OR metricName LIKE 'storage.syncing.%'\n       OR metricName LIKE 'storage.resync.%' OR metricName LIKE 'storage.verify.%')\n  AND $__timeFilter(TIMESTAMP)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1,
+        "allowCustomValue": false
+      },
+      {
+        "name": "Operation",
+        "label": "Operation details",
+        "type": "custom",
+        "query": "storage.resync,storage.verify,storage.syncing.write_count,storage.syncing.remove_count,storage.get_all_chunk_metas,storage.get_chunk_metas,storage.wait_batch_forward,storage.sync_start,storage.sync_scan,storage.sync_done,storage.resync.sync_start_rpc,storage.resync.rdma_pull_finish,storage.resync.decompress_metadata,storage.resync.deserialize_metadata",
+        "current": {
+          "text": "storage.resync",
+          "value": "storage.resync"
+        },
+        "options": [
+          {
+            "text": "storage.resync",
+            "value": "storage.resync",
+            "selected": true
+          },
+          {
+            "text": "storage.verify",
+            "value": "storage.verify",
+            "selected": false
+          },
+          {
+            "text": "storage.syncing.write_count",
+            "value": "storage.syncing.write_count",
+            "selected": false
+          },
+          {
+            "text": "storage.syncing.remove_count",
+            "value": "storage.syncing.remove_count",
+            "selected": false
+          },
+          {
+            "text": "storage.get_all_chunk_metas",
+            "value": "storage.get_all_chunk_metas",
+            "selected": false
+          },
+          {
+            "text": "storage.get_chunk_metas",
+            "value": "storage.get_chunk_metas",
+            "selected": false
+          },
+          {
+            "text": "storage.wait_batch_forward",
+            "value": "storage.wait_batch_forward",
+            "selected": false
+          },
+          {
+            "text": "storage.sync_start",
+            "value": "storage.sync_start",
+            "selected": false
+          },
+          {
+            "text": "storage.sync_scan",
+            "value": "storage.sync_scan",
+            "selected": false
+          },
+          {
+            "text": "storage.sync_done",
+            "value": "storage.sync_done",
+            "selected": false
+          },
+          {
+            "text": "storage.resync.sync_start_rpc",
+            "value": "storage.resync.sync_start_rpc",
+            "selected": false
+          },
+          {
+            "text": "storage.resync.rdma_pull_finish",
+            "value": "storage.resync.rdma_pull_finish",
+            "selected": false
+          },
+          {
+            "text": "storage.resync.decompress_metadata",
+            "value": "storage.resync.decompress_metadata",
+            "selected": false
+          },
+          {
+            "text": "storage.resync.deserialize_metadata",
+            "value": "storage.resync.deserialize_metadata",
+            "selected": false
+          }
+        ],
+        "multi": false,
+        "includeAll": false,
+        "allowCustomValue": false
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "3FS Storage Sync & Verify",
+  "uid": "3fs-storage-sync-verify",
+  "version": 1
+}

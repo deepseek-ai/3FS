@@ -1,0 +1,17 @@
+apiVersion: 1
+
+datasources:
+  - name: ClickHouse-3FS
+    type: grafana-clickhouse-datasource
+    access: proxy
+    isDefault: false
+    editable: false
+    jsonData:
+      host: clickhouse
+      port: 9000
+      protocol: native
+      defaultDatabase: hf3fs
+      username: grafana_reader
+      tlsSkipVerify: false
+    secureJsonData:
+      password: $CLICKHOUSE_GRAFANA_PASSWORD

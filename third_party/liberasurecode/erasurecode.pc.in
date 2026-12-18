@@ -1,0 +1,15 @@
+# erasurecode pkg-config source file
+
+prefix=@prefix@
+exec_prefix=@exec_prefix@
+libdir=@libdir@
+includedir=@includedir@
+
+Name: erasurecode
+Description: C library with pluggable erasure code backends
+Version: @LIBERASURECODE_VERSION@
+Requires:
+Conflicts:
+Libs: -L${libdir} -lerasurecode -ldl
+Libs.private: @ERASURECODE_STATIC_LIBS@ -lz
+Cflags: -I${includedir}/ -I${includedir}/liberasurecode

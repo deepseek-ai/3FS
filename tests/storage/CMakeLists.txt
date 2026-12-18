@@ -1,0 +1,7 @@
+add_subdirectory(blob)
+add_subdirectory(client)
+add_subdirectory(service)
+add_subdirectory(store)
+add_subdirectory(sync)
+add_subdirectory(transaction)
+target_add_test(test_storage test-fabric-lib)

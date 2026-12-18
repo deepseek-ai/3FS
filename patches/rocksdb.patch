@@ -1,0 +1,197 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e9e506951ca90dc2ca190c04a2a4117cd5addf7b..d405ea9ed0827ae94dab3c32fd60b0f59e7b9ea7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -356,7 +356,7 @@ if(FAIL_ON_WARNINGS)
+   if(MSVC)
+     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /WX")
+   else() # assume GCC
+-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
++    # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+   endif()
+ endif()
+ 
+@@ -564,7 +564,7 @@ else()
+   check_cxx_symbol_exists(malloc_usable_size malloc.h HAVE_MALLOC_USABLE_SIZE)
+ endif()
+ if(HAVE_MALLOC_USABLE_SIZE)
+-  add_definitions(-DROCKSDB_MALLOC_USABLE_SIZE)
++  # add_definitions(-DROCKSDB_MALLOC_USABLE_SIZE)
+ endif()
+ 
+ check_cxx_symbol_exists(sched_getcpu sched.h HAVE_SCHED_GETCPU)
+@@ -620,7 +620,6 @@ set(SOURCES
+         db/blob/blob_source.cc
+         db/blob/prefetch_buffer_collection.cc
+         db/builder.cc
+-        db/c.cc
+         db/column_family.cc
+         db/compaction/compaction.cc
+         db/compaction/compaction_iterator.cc
+@@ -1094,11 +1093,11 @@ endif()
+ 
+ option(WITH_JNI "build with JNI" OFF)
+ # Tests are excluded from Release builds
+-CMAKE_DEPENDENT_OPTION(WITH_TESTS "build with tests" ON
++CMAKE_DEPENDENT_OPTION(WITH_TESTS "build with tests" OFF
+   "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
+-option(WITH_BENCHMARK_TOOLS "build with benchmarks" ON)
++option(WITH_BENCHMARK_TOOLS "build with benchmarks" OFF)
+ option(WITH_CORE_TOOLS "build with ldb and sst_dump" ON)
+-option(WITH_TOOLS "build with tools" ON)
++option(WITH_TOOLS "build with tools" OFF)
+ 
+ if(WITH_TESTS OR WITH_BENCHMARK_TOOLS OR WITH_TOOLS OR WITH_JNI OR JNI)
+   include_directories(SYSTEM ${PROJECT_SOURCE_DIR}/third-party/gtest-1.8.1/fused-src)
+@@ -1197,10 +1196,10 @@ if(NOT WIN32 OR ROCKSDB_INSTALL_ON_WINDOWS)
+   )
+ endif()
+ 
+-option(WITH_ALL_TESTS "Build all test, rather than a small subset" ON)
++option(WITH_ALL_TESTS "Build all test, rather than a small subset" OFF)
+ 
+ if(WITH_TESTS OR WITH_BENCHMARK_TOOLS)
+-  add_subdirectory(third-party/gtest-1.8.1/fused-src/gtest)
++# add_subdirectory(third-party/gtest-1.8.1/fused-src/gtest)
+   add_library(testharness STATIC
+   test_util/mock_time_env.cc
+   test_util/testharness.cc)
+diff --git a/cache/lru_cache.cc b/cache/lru_cache.cc
+index 1434e18ba49088fc1747aaf18a69c6c18bfa121f..48bf2d63a9f6ec53ef3c0193c514cdc07c8c9589 100644
+--- a/cache/lru_cache.cc
++++ b/cache/lru_cache.cc
+@@ -104,6 +104,7 @@ void LRUHandleTable::Resize() {
+       count++;
+     }
+   }
++  (void)count;
+   assert(elems_ == count);
+   list_ = std::move(new_list);
+   length_bits_ = new_length_bits;
+diff --git a/db/db_impl/db_impl.h b/db/db_impl/db_impl.h
+index 7cc9bfbf2072802496e2b6b4084b5dbfbb5198c9..925b74807d8c3aa27085a99abec44d5b74071d3e 100644
+--- a/db/db_impl/db_impl.h
++++ b/db/db_impl/db_impl.h
+@@ -649,7 +649,13 @@ class DBImpl : public DB {
+   // thread to determine whether it is safe to perform the write.
+   virtual Status WriteWithCallback(const WriteOptions& write_options,
+                                    WriteBatch* my_batch,
+-                                   WriteCallback* callback);
++                                   WriteCallback* callback) override;
++
++  virtual Status WriteWithCallback(const WriteOptions &write_options,
++                                   WriteBatch *my_batch,
++                                   WriteCallback *callback,
++                                   PreReleaseCallback *pre_release_callback,
++                                   PostMemTableCallback *post_memtable_callback) override;
+ 
+   // Returns the sequence number that is guaranteed to be smaller than or equal
+   // to the sequence number of any key that could be inserted into the current
+diff --git a/db/db_impl/db_impl_write.cc b/db/db_impl/db_impl_write.cc
+index 7f400f5e3ac34386530aaef7fccd935a95eadb40..19831d38a5ab83c8c57524394ff46434863fab3d 100644
+--- a/db/db_impl/db_impl_write.cc
++++ b/db/db_impl/db_impl_write.cc
+@@ -143,6 +143,30 @@ Status DBImpl::WriteWithCallback(const WriteOptions& write_options,
+   }
+   return s;
+ }
++
++Status DBImpl::WriteWithCallback(const WriteOptions &write_options,
++                                 WriteBatch *my_batch,
++                                 WriteCallback *callback,
++                                 PreReleaseCallback *pre_release_callback,
++                                 PostMemTableCallback *post_memtable_callback) {
++  Status s;
++  if (write_options.protection_bytes_per_key > 0) {
++    s = WriteBatchInternal::UpdateProtectionInfo(my_batch, write_options.protection_bytes_per_key);
++  }
++  if (s.ok()) {
++    s = WriteImpl(write_options,
++                  my_batch,
++                  callback,
++                  /*log_used=*/nullptr,
++                  /*log_ref=*/0,
++                  /*disable_memtable=*/false,
++                  /*seq_used=*/nullptr,
++                  /*batch_cnt=*/0,
++                  pre_release_callback,
++                  post_memtable_callback);
++  }
++  return s;
++}
+ #endif  // ROCKSDB_LITE
+ 
+ // The main write queue. This is the only write queue that updates LastSequence.
+diff --git a/include/rocksdb/db.h b/include/rocksdb/db.h
+index b7fcdd786a1bd3f21c3da199acfd541070ee5803..de35350ca2eb659e797404c0c02f9b3e56478427 100644
+--- a/include/rocksdb/db.h
++++ b/include/rocksdb/db.h
+@@ -67,6 +67,9 @@ class TraceReader;
+ class TraceWriter;
+ #endif
+ class WriteBatch;
++class WriteCallback;
++class PreReleaseCallback;
++class PostMemTableCallback;
+ 
+ extern const std::string kDefaultColumnFamilyName;
+ extern const std::string kPersistentStatsColumnFamilyName;
+@@ -511,6 +514,22 @@ class DB {
+   // Note: consider setting options.sync = true.
+   virtual Status Write(const WriteOptions& options, WriteBatch* updates) = 0;
+ 
++  // Similar to Write() but will call the callback once on the single write
++  // thread to determine whether it is safe to perform the write.
++  virtual Status WriteWithCallback(const WriteOptions& /*options*/,
++                                   WriteBatch* /*updates*/,
++                                   WriteCallback* /*callback*/) {
++    return Status::NotSupported("Do not support WriteWithCallback");
++  }
++
++  virtual Status WriteWithCallback(const WriteOptions &/*write_options*/,
++                                   WriteBatch * /*my_batch*/,
++                                   WriteCallback * /*callback*/,
++                                   PreReleaseCallback * /*pre_release_callback*/,
++                                   PostMemTableCallback * /*post_memtable_callback*/) {
++    return Status::NotSupported("Do not support WriteWithCallback");
++  }
++
+   // If the database contains an entry for "key" store the
+   // corresponding value in *value and return OK.
+   //
+diff --git a/table/block_based/data_block_hash_index.cc b/table/block_based/data_block_hash_index.cc
+index 22247583432280a2085ee43d3afbf0ade6fd9021..08dc19a5cc6280cb4fbf5b0965fffaaa36bd869b 100644
+--- a/table/block_based/data_block_hash_index.cc
++++ b/table/block_based/data_block_hash_index.cc
+@@ -2,6 +2,7 @@
+ //  This source code is licensed under both the GPLv2 (found in the
+ //  COPYING file in the root directory) and Apache 2.0 License
+ //  (found in the LICENSE.Apache file in the root directory).
++#include <cstdint>
+ #include <string>
+ #include <vector>
+ 
+diff --git a/util/string_util.cc b/util/string_util.cc
+index 94459dac46ad7009e4e91fff7dffa2cc5b81af55..6ec558ffc4a53f702074e3afe90ddb3f97324a62 100644
+--- a/util/string_util.cc
++++ b/util/string_util.cc
+@@ -8,6 +8,7 @@
+ #include <errno.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <stdint.h>
+ #include <algorithm>
+ #include <cinttypes>
+ #include <cmath>
+diff --git a/util/string_util.h b/util/string_util.h
+index 55d106fff02bbeb3e3f1ecd7dec26ff50896d60b..11178fd1d7b031e42d5490397050b151d173c627 100644
+--- a/util/string_util.h
++++ b/util/string_util.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <cstdint>
+ #include <sstream>
+ #include <string>
+ #include <unordered_map>

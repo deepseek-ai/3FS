@@ -1,0 +1,20 @@
+# Example BlobKV client service configuration.
+# Place cluster.toml beside this file (see cluster.toml.example).
+
+cluster_config = "cluster.toml"
+check_config_interval = "60s"
+client_name = "blobkv-client"
+log = "INFO:stderr; stderr=stream:stream=stderr"
+
+[blob_kv]
+chunk_buf_total = "1GB"
+max_batch_put_count = 1024
+max_batch_get_count = 1024
+max_batch_put_bytes = 268435456
+max_batch_get_bytes = 268435456
+
+[blob_kv.placement]
+strategy = "Headroom"
+
+[net_client.thread_pool]
+num_proc_threads = 4

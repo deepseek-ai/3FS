@@ -1,0 +1,54 @@
+allow_dev_version = true
+cluster_id = ''
+use_memkv = false
+
+[fdb]
+casual_read_risky = false
+clusterFile = ''
+default_backoff = 0
+enableMultipleClient = false
+externalClientDir = ''
+externalClientPath = ''
+location_cache_size = 2000000
+multipleClientThreadNum = 4
+readonly = false
+trace_file = ''
+trace_format = 'json'
+value_size_limit = 0
+
+[ib_devices]
+allow_no_usable_devices = false
+allow_unknown_zone = true
+close_connections_on_port_down = true
+cq_vector_skip_zero = true
+cq_vector_strategy = 'ROUND_ROBIN'
+cq_vectors = []
+default_network_zone = 'UNKNOWN'
+default_pkey_index = 0
+default_roce_pkey_index = 0
+default_traffic_class = 0
+device_filter = []
+fork_safe = true
+max_draining_sockets = 4096
+prefer_ibdevice = true
+remote_address_filter = []
+skip_inactive_ports = true
+skip_unusable_device = true
+subnets = []
+
+[kv_engine]
+use_memkv = false
+
+[kv_engine.fdb]
+casual_read_risky = false
+clusterFile = ''
+default_backoff = 0
+enableMultipleClient = false
+externalClientDir = ''
+externalClientPath = ''
+location_cache_size = 2000000
+multipleClientThreadNum = 4
+readonly = false
+trace_file = ''
+trace_format = 'json'
+value_size_limit = 0

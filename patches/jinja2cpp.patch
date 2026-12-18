@@ -1,0 +1,19 @@
+diff --git a/src/value_visitors.h b/src/value_visitors.h
+--- a/src/value_visitors.h
++++ b/src/value_visitors.h
+@@ -606,8 +606,14 @@ struct BinaryMathOperation : BaseVisitor<>
+         case jinja2::BinaryExpression::DivInteger:
+             result = left / right;
+             break;
+-        case jinja2::BinaryExpression::Div:
+         case jinja2::BinaryExpression::DivReminder:
++            if (left >= 0 && right > 0)
++            {
++                result = left % right;
++                break;
++            }
++            // fallthrough
++        case jinja2::BinaryExpression::Div:
+         case jinja2::BinaryExpression::Pow:
+             result = this->operator ()(static_cast<double>(left), static_cast<double>(right));
+             break;

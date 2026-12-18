@@ -1,0 +1,217 @@
+# ============================================================================
+# KvCacheClientConfig example (TOML)
+# Keep this template in sync with the configuration definitions in KvCacheClient.h.
+# ============================================================================
+
+# ---------- Global defaults and overrides ----------
+
+# Emergency rollback for per-blob EC groups. This global setting can be changed at runtime.
+# Leave it off during normal operation. When enabled, all tables use implicit EC placement
+# for new writes. Reads and checks report per-blob data as missing, and writes may replace
+# it immediately, regardless of overwrite_existing_after.
+per_blob_ec_rollback = false
+
+# Blobs below this threshold use CR (one DataChunk). Larger blobs and blobs at the threshold
+# use EC fragments. Supported units are B, KB, MB, GB and TB.
+direct_write_ec_threshold = "64KB"
+
+# Maximum failed EC fragment writes. Must be less than parityFragments (m).
+# Zero requires all fragments to be written successfully.
+max_tolerated_failures = 0
+
+# An existing blob must be older than this interval before it can be overwritten.
+# Use "0ns" for last-writer-wins. Combine ns, us, ms, s, min, h and day as in "1min 30s".
+overwrite_existing_after = "30s"
+
+# Minimum GcChunk age for taking over an in-place implicit write. This interval can be short
+# because the new writer uses CAS on the same chains, leaving no orphan fragments if it wins.
+overwrite_in_progress_after = "30s"
+
+# Use a longer grace period, comparable to gc_mark_started_after, when takeover could
+# orphan fragments. This includes overwriting a pendingGroups write on disjoint chains
+# (per-blob writeEC or migration) and force-removing any in-progress write. Force removal
+# writes no replacement data. Allow enough time for the original writer to finish or exit.
+# An out-of-place writer only detects takeover at commit. If cleanup drops its GcChunk too
+# early, later fragments are permanently orphaned because GC only scans GcChunks.
+preempt_inprogress_write_after = "300s"
+
+# Probability of reconstructing inconsistent EC fragments on read, in [0.0, 1.0].
+# Use 1.0 to always attempt repair (formerly true) or 0.0 to disable it (formerly false).
+enable_reconstruct_on_read = 1.0
+
+# Reconstruction write limit in bytes per second. Zero disables the limit.
+# After the probability check, skip reconstruction if the bandwidth budget is exhausted.
+reconstruct_write_bandwidth_limit = "500MB"
+# Burst window in seconds. The burst budget is limit * burst_seconds bytes.
+# At 100 MB/s, a 0.5 s window allows 50 MB immediately, then 100 MB/s.
+# Shorter windows smooth traffic but may defer more large blobs.
+reconstruct_write_bandwidth_burst_seconds = 0.2
+
+# Probability of preferring data fragments on EC reads, in [0.0, 1.0].
+# At 1.0 (default), prefer indices 0..k-1 to avoid decoding. At 0.0, shuffle the available
+# fragments and choose k for better load balancing. Intermediate values mix the two policies.
+ec_read_prefer_data_fragments = 1.0
+
+# Full EC read scan behavior on kChainUnavailable. Retry by default. Set to true to treat
+# the error as permanent and stop immediately. Normally leave this setting unchanged.
+# ec_read_full_scan_fail_fast_if_chain_unavailable = false
+
+# Initial DataChunk buffer for CR reads. At zero (default), readCR first reads only MetaChunk
+# and GcChunk, then fetches DataChunk for CR blobs. This avoids wasted reads for EC blobs.
+# A positive size such as "4KB" also fetches that many DataChunk bytes in the first round,
+# saving a round trip for small CR blobs. If MetaChunk indicates a larger blob, readCR
+# fetches DataChunk again at full size.
+# read_cr_buffer_size = "0KB"
+
+# Optional UID for tables without a UID override. Defaults to 0.
+# The client ignores the UserInfo.uid supplied at construction.
+# uid = 1000
+
+# Verify CRCs during storage reads, metadata deserialization and data validation by default.
+# Set to false to skip all read CRC checks for lower latency.
+enable_checksum_on_read = true
+
+# Use batchMultiRead to fetch MetaChunks directly for metadata-only checks (default).
+# This avoids transaction and coroutine overhead. Set to false to compare the transaction path.
+enable_check_fast_path = true
+
+# By default, checks update the access timestamp only on the replica chosen by LoadBalance.
+# When enabled, issue parallel batchRead requests to the head and tail. Either may succeed.
+check_update_all_replicas_access_ts = false
+
+# Parallel batch size for building entries from requests on the check fast path.
+# Zero (default) runs serially in the current coroutine. A positive N processes batches of N in parallel.
+# check_fast_path_resolve_batch_size = 0
+
+# Parallel batch size for deserializing and classifying metadata results on the check fast path.
+# Zero (default) runs serially in the current coroutine. A positive N processes batches of N in parallel.
+# check_fast_path_deser_batch_size = 0
+
+# These obsolete migration options are accepted but ignored and omitted from generated configs:
+# parallel_read_migration_source, background_migration, enable_migration_on_read,
+# remove_migration_source_on_delete, migration_thread_pool_size, migration_buffer_count, migration_buffer_size.
+
+# ---------- Read side effects ----------
+
+# Skip inline reconstruction and cleanup when less than this much time remains before the
+# read deadline to avoid timing out the read. Use "0ns" to always allow these operations.
+# read_side_effect_skip_threshold = "500ms"
+
+# ---------- Global timeouts and retries ----------
+# The API timeout_us caps max_retry_time at every layer. A duration of "0ns" falls back to
+# StorageClient defaults (initial wait 10s, maximum wait 30s, maximum retry time 60s)
+# unless a specific fallback is listed below. Supported units are ns, us, ms, s, min, h and day.
+
+# Retry the entire transaction after conflicts or transient errors.
+# [txn_retry]
+# init_wait_time = "200ms"   # Default 200ms
+# max_wait_time = "500ms"    # Default 500ms
+# max_retry_time = "5s"      # Default 5s
+
+# Retry storage reads within a transaction.
+# [read_retry]
+# init_wait_time = "500ms"   # Default 500ms
+# max_wait_time = "1s"       # Default 1s
+# max_retry_time = "1s"      # Default 1s
+
+# Retry storage writes within a transaction.
+# [write_retry]
+# init_wait_time = "500ms"   # Default 500ms
+# max_wait_time = "1s"       # Default 1s
+# max_retry_time = "2s"      # Default 2s
+
+# All writes in read transactions are side effects (reconstruction or cleanup).
+# Use shorter retries to limit read latency. Zero durations inherit write_retry values.
+# [read_side_effect_write_retry]
+# init_wait_time = "0ns"
+# max_wait_time = "0ns"
+# max_retry_time = "0ns"
+
+# Storage read retries for checks. Zero durations inherit read_retry values.
+# [check_read_retry]
+# init_wait_time = "0ns"
+# max_wait_time = "0ns"
+# max_retry_time = "0ns"
+
+# Transaction retries for checks. Zero durations inherit txn_retry values.
+# [check_txn_retry]
+# init_wait_time = "0ns"
+# max_wait_time = "0ns"
+# max_retry_time = "0ns"
+
+# ---------- Per-table settings ----------
+# Declare every table in a [[table_configs]] array entry with a unique, nonempty name.
+# Undeclared tables cannot be used. You can add or remove tables at runtime.
+# Do not change layout fields such as chains_per_tree or cr_chain_table_id on an existing
+# table. Doing so remaps keys and makes data in the previous layout inaccessible.
+
+[[table_configs]]
+name = "my_table_name"              # Required table name
+# Required layout settings
+chains_per_tree = 64                # Chains per hash tree, must be positive
+cr_chain_table_id = 1               # CR chain table ID
+cr_chain_table_version = 1          # CR chain table version
+
+# Optional settings
+# chain_mapper = "hash_v1"          # Chain mapping policy (default "hash_v1")
+# hash_v1 uses two-level hashing with unaligned chain ranges.
+# hash_v2 hashes within partitions aligned to multiples of chains_per_tree.
+# For example, 75 chains per tree gives [0,75), [75,150), ...
+# hash_v3 uses a separate seed for blobOffset. Prefer it over hash_v2 to prevent skew
+# when numPartitions and chainsPerTree have a common factor.
+# file_layout_v1 orders blobs by depth within aligned partitions.
+# hash_v2, hash_v3 and file_layout_v1 require tableSize to be a multiple of chains_per_tree.
+
+# The following settings inherit global defaults unless overridden.
+# direct_write_ec_threshold = "128KB"
+# max_tolerated_failures = 1
+# overwrite_existing_after = "60s"
+# overwrite_in_progress_after = "60s"
+# preempt_inprogress_write_after = "300s"
+# enable_reconstruct_on_read = 0.0
+# ec_read_prefer_data_fragments = 0.0
+# read_cr_buffer_size = "4KB"
+# uid = 1001   # Override the UID for quota and permission isolation
+# enable_checksum_on_read = false  # Skip CRC checks on reads for this table
+# enable_check_fast_path = false   # Use the transaction path for comparison
+
+# Optional per-table allocator for per-blob EC groups. Filter roots first (root_ratio), then
+# keys (key_ratio). For selected keys, allocate a group from the EC chain table and record it
+# in meta.ec_groups. Other keys use implicit CrEcMapping with empty ec_groups. Selection is
+# stable for each (root, key) across overwrites. Disabling the allocator or setting key_ratio
+# to 0.0 preserves legacy placement for mixed deployments.
+# [table_configs.per_blob_ec_group]
+# enabled = true                 # Enable the allocator (default false)
+# root_ratio = 1.0               # Fraction of roots in [0.0, 1.0]. Default 1.0 accepts all.
+#                                # Below 1.0, hash(root) selects or excludes an entire tree.
+# key_ratio = 0.1                # Fraction of eligible keys in [0.0, 1.0] (default 0.0)
+# chain_table_id = 10            # EC chain table ID
+# chain_table_version = 3        # EC chain table version (default 0 selects the latest)
+# data_fragments = 10            # Data fragments k (default 10)
+# parity_fragments = 2           # Parity fragments m (default 2)
+# encoding_type = "ISA_L_RS_CAUCHY"  # Default ISA_L_RS_CAUCHY. Also accepts ISA_L_RS_VAND.
+#                                  # Encoding and reconstruction require ISA-L. Other types fail on write.
+# random_group_id = false          # Map CR chain indices deterministically by default. F is ec_spread_factor.
+#                                  # For F=1, groupIdx = crChainIdx / cr_group_size. Random selection is for tests only.
+# cr_group_size = 75               # CR chains per EC group, as in CrEcMapping.crGroupSize.
+#                                  # Must be positive in deterministic mode. Out-of-range group indices fail.
+# ec_spread_factor = 1             # Adjacent partitions per EC pool (positive, default 1). F > 1 requires hash_v3.
+#                                  # cr_group_size must divide chains_per_tree and F must divide the partition count.
+#                                  # Keeps compatible CR/EC mappings. Only new writes change. Existing data stays in place.
+# random_mode_select = false       # Tests only. Bypass both filters and randomly select implicit or per-blob
+#                                  # placement with equal probability on each overwrite. Keep false in production.
+
+# These obsolete per-table migration options are accepted but ignored: migration_source_table,
+# parallel_read_migration_source, background_migration, enable_migration_on_read, remove_migration_source_on_delete.
+
+# Read side effects
+# read_side_effect_skip_threshold = "200ms"  # Use a shorter threshold for this table
+
+# ---------- Example of a second table ----------
+
+# [[table_configs]]
+# name = "another_table"
+# chains_per_tree = 128
+# cr_chain_table_id = 2
+# cr_chain_table_version = 1
+# direct_write_ec_threshold = "1MB"    # Use a larger EC threshold for this table

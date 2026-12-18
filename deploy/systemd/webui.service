@@ -1,0 +1,19 @@
+[Unit]
+Description=3FS WebUI Server
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+LimitNOFILE=65536
+TimeoutStopSec=30s
+Restart=on-failure
+RestartSec=5s
+StateDirectory=hf3fs-webui
+StateDirectoryMode=0700
+Environment="HF3FS_WEBUI_LISTEN=127.0.0.1:8080"
+EnvironmentFile=-/opt/hf3fs/etc/hf3fs-webui.env
+ExecStart=/opt/hf3fs/bin/hf3fs-webui --data-dir /var/lib/hf3fs-webui --listen ${HF3FS_WEBUI_LISTEN}
+
+[Install]
+WantedBy=multi-user.target

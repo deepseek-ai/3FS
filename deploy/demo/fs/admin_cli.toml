@@ -1,0 +1,26 @@
+cluster_id = 'demo_fs'
+mgmtd_client.mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']
+fdb.clusterFile = 'fdb.cluster'
+
+[[monitor.reporters]]
+type = 'log'
+
+[client]
+default_timeout = '10s'
+
+[storage_client]
+implementation_type = 'Blob'
+chunk_checksum_type = 'CRC32C'
+retry.max_failures_before_failover = 1
+
+[storage_client.net_client]
+default_timeout = '30s'
+enable_rdma_control = true
+rdma_control.max_concurrent_transmission = 16
+io_worker.transport_pool.max_connections = 2
+
+[storage_client.traffic_control.read]
+max_batch_bytes = '2MB'
+max_batch_size = 1024
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 2

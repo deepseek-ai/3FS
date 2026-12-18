@@ -1,0 +1,6474 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 151,
+      "title": "Read",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "id": 100,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_read.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Batch Read QPS",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "id": 80,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.read.bytes' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Read IO Request Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "id": 81,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.read.count' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Read IOPS",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "id": 84,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.req_read.size' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Batch Read Batch Size",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 19
+      },
+      "id": 85,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.rdma_write.bytes' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Read IO RDMA Write Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 19
+      },
+      "id": 7,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.req_read.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Batch Read Total Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "id": 8,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_aio.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait AIO Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "id": 82,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, max(val) as coro, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_aio.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait AIO Current",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 37
+      },
+      "id": 115,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.read_prepare_target.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Batch Read Prepare Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 37
+      },
+      "id": 90,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.aio.inflight' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "AIO Inflight Count",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 46
+      },
+      "id": 9,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, concat(\"host\", ' ', \"instance\") as tag, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_post.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Post Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 46
+      },
+      "id": 83,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_post.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Post Count",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 55
+      },
+      "id": 86,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, concat(\"host\", ' ', \"instance\") as tag, avg(val) as bytes\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_post.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Post Current",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 55
+      },
+      "id": 89,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.io_collect.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Prepare AIO Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 64
+      },
+      "id": 99,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.io_submit.size' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage IO Submit Size",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "id": 96,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.io_submit.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage IO Submit Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 73
+      },
+      "id": 98,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as val, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.io_submit.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage IO Submit Count",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 73
+      },
+      "id": 97,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.io_getevents.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage IO GetEvents Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 82
+      },
+      "id": 101,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_aio_and_post.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Aio & Post Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 82
+      },
+      "id": 102,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, concat(\"host\", ' ', \"instance\") as tag, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_sem.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Sem",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 91
+      },
+      "id": 103,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_batch.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Batch",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 91
+      },
+      "id": 127,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, concat(\"host\", ' ', \"instance\") as tag, avg(val) as bytes\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_sem.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Sem Current",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 100
+      },
+      "id": 126,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_batch.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Wait Batch Current",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 100
+      },
+      "id": 104,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.batch_read_in_queue.latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Batch Read Queue Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 109
+      },
+      "id": 105,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio_running_threads.count' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Running AIO Threads",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 109
+      },
+      "id": 129,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.aio.batch_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Batch Read Aio Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 118
+      },
+      "id": 113,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host, instance\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio_read.bytes_per_disk' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Read Throughput per Disk",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 118
+      },
+      "id": 112,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as count, host, instance\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio_read.count_per_disk' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Read Count per Disk",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 127
+      },
+      "id": 114,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host, instance\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio_read.succ_bytes_per_disk' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Successful Read Throughput per Disk",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 127
+      },
+      "id": 135,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio.fail_count' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage Single Read Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "iops"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 136
+      },
+      "id": 136,
+      "options": {
+        "alertThreshold": true,
+        "annotations": {
+          "clustering": -1,
+          "multiLane": false
+        },
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "13.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "fields": [],
+              "limit": 100,
+              "mode": "list"
+            }
+          },
+          "queryType": "sql",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, concat(\"host\", \"instance\")\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio.eio_count' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Storage EIO",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 145
+      },
+      "id": 152,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "binBps"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 146
+          },
+          "id": 130,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.write.bytes' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write and Update Throughput",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "binBps"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 146
+          },
+          "id": 124,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_write.bytes' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write Throughput",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 154
+          },
+          "id": 4,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as writes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_write.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write Req Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 154
+          },
+          "id": 2,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.req_write.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write Req Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 162
+          },
+          "id": 50,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as writes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_write.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write Req Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 162
+          },
+          "id": 51,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as writes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_write.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Write Req Current",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Write",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 146
+      },
+      "id": 153,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 147
+          },
+          "id": 118,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.resync.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 147
+          },
+          "id": 119,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.resync.routing_version_mismatch' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Routing Version Mismatch",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 156
+          },
+          "id": 120,
+          "interval": "5",
+          "maxDataPoints": 600,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.write_count.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Write",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 156
+          },
+          "id": 137,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.resync.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 165
+          },
+          "id": 122,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.skip_count' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Skip",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 165
+          },
+          "id": 121,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.remove_count.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Remove",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 174
+          },
+          "id": 138,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.remote_uncommitted' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Remote Uncommitted",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "binBps"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 174
+          },
+          "id": 123,
+          "interval": "5",
+          "maxDataPoints": 600,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as bytes, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.forward.syncing_bytes' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Forward Throughput",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 183
+          },
+          "id": 131,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.chain_version_low' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Remote Chain Version Low",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 183
+          },
+          "id": 132,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.chain_version_high' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Remote Chain Version High",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 192
+          },
+          "id": 133,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.commit_version_mismatch' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Commit Version Mismatch",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 201
+          },
+          "id": 139,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.skip_remove_after_update' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Skip Remove after Update",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 201
+          },
+          "id": 140,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.skip_update_after_remove' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Skip Update after Remove",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 210
+          },
+          "id": 141,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.local_uncommitted' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Local Uncommitted",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 210
+          },
+          "id": 142,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.syncing.full_sync_heavy' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync Full Sync Heavy",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "iops"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 219
+          },
+          "id": 143,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, sum(val) / $__interval_s as ops, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.aio.checksum_mismatch' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Sync AIO checksum mismatch",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Sync",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 147
+      },
+      "id": 154,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 148
+          },
+          "id": 17,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, instance, sum(count * mean) / nullIf(sum(count), 0) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.pwrite.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "PWrite Latency",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Disk",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 148
+      },
+      "id": 157,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 149
+          },
+          "id": 37,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.chunk_remove.times' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Chunk Update Remove Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 149
+          },
+          "id": 144,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.chunk_update.missing' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Chunk Missing Update",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Chunk Update",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 149
+      },
+      "id": 158,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 150
+          },
+          "id": 41,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_update.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Req Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 150
+          },
+          "id": 42,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.req_update.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Req Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 158
+          },
+          "id": 43,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_update.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Req Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 158
+          },
+          "id": 54,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.req_update.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Req Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 166
+          },
+          "id": 46,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_update.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Update Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 166
+          },
+          "id": 75,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_update.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Update Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 174
+          },
+          "id": 45,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.do_update.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Update Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 174
+          },
+          "id": 55,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.do_update.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Update Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 182
+          },
+          "id": 145,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.write_wait_sem.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Wait Sem Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 182
+          },
+          "id": 146,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.write_wait_post.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Wait Post Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 190
+          },
+          "id": 47,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_commit.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Commit Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 190
+          },
+          "id": 49,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_commit.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Commit Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 198
+          },
+          "id": 56,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_commit.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Commit Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 198
+          },
+          "id": 48,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.do_commit.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Commit Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 206
+          },
+          "id": 147,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_remove.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Remove Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 206
+          },
+          "id": 148,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_remove.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Remove Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 214
+          },
+          "id": 149,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.do_remove.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Remove Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 214
+          },
+          "id": 150,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.do_remove.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Do Remove Latency",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Update",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 150
+      },
+      "id": 159,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 151
+          },
+          "id": 59,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_chunk_lock.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Chunk Lock Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 151
+          },
+          "id": 60,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_chunk_lock.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Chunk Lock Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 159
+          },
+          "id": 61,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_chunk_lock.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Chunk Lock Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 159
+          },
+          "id": 62,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_channel_lock.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Channel Lock Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 167
+          },
+          "id": 63,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.wait_channel_lock.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Channel Lock Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 167
+          },
+          "id": 64,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.wait_channel_lock.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Wait Channel Lock Latency",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Lock",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 151
+      },
+      "id": 160,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 152
+          },
+          "id": 67,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_update.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Update Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 152
+          },
+          "id": 68,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_update.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Update Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 160
+          },
+          "id": 69,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_update.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Update Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 160
+          },
+          "id": 70,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.reliable_update.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Update Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 168
+          },
+          "id": 71,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_forward.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Forward Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 168
+          },
+          "id": 72,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_forward.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Forward Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 176
+          },
+          "id": 73,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.reliable_forward.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Forward Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 176
+          },
+          "id": 74,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.reliable_forward.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Reliable Forward Latency",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 184
+          },
+          "id": 76,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.update_remote.total' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Remote Count",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 184
+          },
+          "id": 77,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.update_remote.current' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Remote Current",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 192
+          },
+          "id": 78,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as times, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.update_remote.fails' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time,host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Remote Fails",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ns"
+            }
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 192
+          },
+          "id": 79,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, host, avg(mean) as mean, min(min) as min, max(max) as max, max(p50) as p50, max(p90) as p90, max(p95) as p95, max(p99) as p99\r\nFROM `${Deployment}`.distributions WHERE ( metricName = 'storage.update_remote.succ_latency' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY host, time, instance\r\nORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Update Remote Latency",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Reliable Update",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 152
+      },
+      "id": 162,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 153
+          },
+          "id": 108,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, concat(\"host\", '#', \"instance\", ':', \"tag\") as tag, avg(val) as bytes\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.available' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance, tag ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Disk Available Space",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 153
+          },
+          "id": 109,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, min(val) as space, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.available' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Disk Min Available Space",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 162
+          },
+          "id": 110,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as readonly, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.read_only' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Disk ReadOnly",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 162
+          },
+          "id": 111,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, avg(val) as space, host, instance\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.capacity' ) AND host IN (${Host:singlequote}) AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host, instance ORDER BY time ASC",
+              "refId": "A"
+            }
+          ],
+          "title": "Disk Capacity",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 171
+          },
+          "id": 128,
+          "options": {
+            "alertThreshold": true
+          },
+          "pluginVersion": "9.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, count(val) as update, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.target_state' ) AND host IN (${Host:singlequote}) AND val == 1 AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host ORDER BY time ASC",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, count(val) as online, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.target_state' ) AND host IN (${Host:singlequote}) AND val == 2 AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host ORDER BY time ASC",
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "fields": [],
+                  "limit": 100,
+                  "mode": "list"
+                }
+              },
+              "queryType": "sql",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) as time, count(val) as offline, host\r\nFROM `${Deployment}`.counters WHERE ( metricName = 'storage.target_state' ) AND host IN (${Host:singlequote}) AND val == 4 AND $__timeFilter(TIMESTAMP)\r\nGROUP BY time, host ORDER BY time ASC",
+              "refId": "C"
+            }
+          ],
+          "title": "Target State",
+          "type": "timeseries"
+        }
+      ],
+      "title": "Disk Info",
+      "type": "row"
+    }
+  ],
+  "preload": false,
+  "refresh": "",
+  "schemaVersion": 42,
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "DS_CH",
+        "multi": false,
+        "name": "DS_CH",
+        "options": [],
+        "query": "grafana-clickhouse-datasource",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "name": "Deployment",
+        "options": [],
+        "query": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "refresh": 1,
+        "regex": "",
+        "regexApplyTo": "value",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query",
+        "label": "Deployment"
+      },
+      {
+        "allowCustomValue": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT DISTINCT host FROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.available' ) AND $__timeFilter(TIMESTAMP)",
+        "hide": 0,
+        "includeAll": true,
+        "multi": true,
+        "name": "Host",
+        "options": [],
+        "query": "SELECT DISTINCT host FROM `${Deployment}`.counters WHERE ( metricName = 'storage.disk_info.available' ) AND $__timeFilter(TIMESTAMP)",
+        "refresh": 2,
+        "regex": "",
+        "regexApplyTo": "value",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "1d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "3FS Storage Server",
+  "uid": "3fs-storage-server",
+  "version": 1,
+  "tags": [
+    "3fs",
+    "storage",
+    "server"
+  ],
+  "links": []
+}

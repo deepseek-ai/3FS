@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: 3fs
+    orgId: 1
+    folder: 3FS
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards/3fs
+      foldersFromFilesStructure: false

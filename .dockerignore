@@ -1,0 +1,14 @@
+.git
+build
+target
+packages
+runtime
+*.log
+__pycache__
+.cache
+.clice
+.ruff_cache
+dist
+address_sanitizer
+thread_sanitizer
+.runtime.*

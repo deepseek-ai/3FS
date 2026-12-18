@@ -1,0 +1,3 @@
+[net]
+retry = 6
+git-fetch-with-cli = true

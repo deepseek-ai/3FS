@@ -1,0 +1,18 @@
+[Unit]
+Description=3FS monitor_collector_main Server
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+LimitNOFILE=1048576
+TimeoutStopSec=1m
+Restart=on-failure
+RestartSec=5s
+LogsDirectory=hf3fs
+WorkingDirectory=/var/log/hf3fs
+Environment="LD_LIBRARY_PATH=/opt/hf3fs/lib"
+ExecStart=/opt/hf3fs/bin/monitor_collector_main --cfg /opt/hf3fs/etc/monitor_collector_main.toml
+
+[Install]
+WantedBy=multi-user.target

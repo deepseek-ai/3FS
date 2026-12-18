@@ -1,0 +1,13 @@
+[database]
+type = "SQLite3"
+path = "./sqlite3.db"
+
+[job_store]
+table_name = "jobs"
+create_if_missing = true
+temporary_table = false
+
+[file_store]
+table_name = "files"
+create_if_missing = true
+temporary_table = false

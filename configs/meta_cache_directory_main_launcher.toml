@@ -1,0 +1,151 @@
+allow_dev_version = true
+cluster_id = ''
+
+[client]
+default_compress_payload_only = false
+default_compression_level = 0
+default_compression_threshold = '128KB'
+default_log_long_running_threshold = '0ns'
+default_report_metrics = false
+default_send_retry_times = 1
+default_timeout = '1s'
+enable_rdma_control = false
+force_use_tcp = false
+
+[client.connection_probe]
+enabled = true
+failure_threshold = 5
+interval = '5s'
+max_concurrency = 16
+timeout = '3s'
+
+[client.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[client.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[client.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[client.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[client.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[client.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[client.rdma_control]
+enable_node_shared = false
+max_concurrent_transmission = 64
+max_rdma_write_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_write_bandwidth_ratio = 0.0
+node_shared_directory = '/dev/shm'
+
+[client.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[client.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[ib_devices]
+allow_no_usable_devices = false
+allow_unknown_zone = true
+close_connections_on_port_down = true
+cq_vector_skip_zero = true
+cq_vector_strategy = 'ROUND_ROBIN'
+cq_vectors = []
+default_network_zone = 'UNKNOWN'
+default_pkey_index = 0
+default_roce_pkey_index = 0
+default_traffic_class = 0
+device_filter = []
+fork_safe = true
+max_draining_sockets = 4096
+prefer_ibdevice = true
+remote_address_filter = []
+skip_inactive_ports = true
+skip_unusable_device = true
+subnets = []
+
+[mgmtd_client]
+accept_incomplete_routing_info_during_mgmtd_bootstrapping = false
+auto_extend_client_session_interval = '10s'
+auto_heartbeat_interval = '10s'
+auto_refresh_backoff_max_interval = '0ns'
+auto_refresh_interval = '10s'
+close_transport_on_timeout = false
+disable_target_timeout = '30s'
+enable_auto_extend_client_session = false
+enable_auto_heartbeat = true
+enable_auto_refresh = true
+interval_jitter_ratio = 0.0
+longest_heartbeat_free_interval = '0ns'
+mgmtd_server_addresses = []
+routing_info_relay_timeout = '0ns'
+work_queue_size = 100

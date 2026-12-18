@@ -1,0 +1,1 @@
+target_add_test(test_fuse_ro hf3fs_fuse_ro)

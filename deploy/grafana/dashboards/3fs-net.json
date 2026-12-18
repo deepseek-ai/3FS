@@ -1,0 +1,3639 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 798,
+      "panels": [],
+      "title": "RDMA Connections",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "id": 801,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, ins, max(connections) AS peak\nFROM (\n  SELECT TIMESTAMP, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins, sum(val) AS connections\n  FROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.connecting'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  GROUP BY TIMESTAMP, ins\n)\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connecting",
+      "type": "timeseries",
+      "description": "Peak reported connection count per interval, summed across the selected group at each sample time."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "id": 803,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.connect_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connect Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "id": 805,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.connect_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connect Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 9
+      },
+      "id": 802,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, ins, max(connections) AS peak\nFROM (\n  SELECT TIMESTAMP, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins, sum(val) AS connections\n  FROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.accepting'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  GROUP BY TIMESTAMP, ins\n)\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Accepting",
+      "type": "timeseries",
+      "description": "Peak reported connection count per interval, summed across the selected group at each sample time."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 9
+      },
+      "id": 804,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.accept_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Accept Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 9
+      },
+      "id": 806,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.accept_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Accept Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 17
+      },
+      "id": 783,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, ins, max(connections) AS peak\nFROM (\n  SELECT TIMESTAMP, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins, sum(val) AS connections\n  FROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.connections'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  GROUP BY TIMESTAMP, ins\n)\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connections",
+      "type": "timeseries",
+      "description": "Peak reported connection count per interval, summed across the selected group at each sample time."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 17
+      },
+      "id": 800,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.new_connections'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "New Connections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 17
+      },
+      "id": 807,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.connect_send_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Connect Send Failed",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "id": 784,
+      "panels": [],
+      "title": "RDMA Stats",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 26
+      },
+      "id": 799,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          ${agg_by:singlequote} = 'device' AND notEmpty(instance), concat(instance, ' / ', if(empty(pod), host, concat(pod, '@', host))),\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.rdma_read_bytes'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Read Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 26
+      },
+      "id": 786,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          ${agg_by:singlequote} = 'device' AND notEmpty(instance), concat(instance, ' / ', if(empty(pod), host, concat(pod, '@', host))),\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.rdma_write_bytes'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Write Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 26
+      },
+      "id": 788,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          ${agg_by:singlequote} = 'device' AND notEmpty(instance), concat(instance, ' / ', if(empty(pod), host, concat(pod, '@', host))),\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.rdma_wait_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Wait Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 34
+      },
+      "id": 774,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          ${agg_by:singlequote} = 'device' AND notEmpty(instance), concat(instance, ' / ', if(empty(pod), host, concat(pod, '@', host))),\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.rdma_read_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Read Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 34
+      },
+      "id": 789,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          ${agg_by:singlequote} = 'device' AND notEmpty(instance), concat(instance, ' / ', if(empty(pod), host, concat(pod, '@', host))),\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.rdma_write_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Write Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ns"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 34
+      },
+      "id": 790,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'common.ib.wait_send_buf'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Wait SendBuf Latency",
+      "type": "timeseries",
+      "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 42
+      },
+      "id": 792,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.send_bytes'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Send Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "binBps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 42
+      },
+      "id": 793,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.recv_bytes'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Recv Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 42
+      },
+      "id": 782,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.poll_cq_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Poll CQ Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 50
+      },
+      "id": 796,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.send_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Send Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 50
+      },
+      "id": 795,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.rdma_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "RDMA Failed",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 50
+      },
+      "id": 797,
+      "interval": "10s",
+      "maxDataPoints": 300,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 100,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       sum(val) / $__interval_s AS ops\nFROM `${Deployment}`.counters\nWHERE metricName = 'common.ib.check_failed'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\nGROUP BY time, ins\nORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "title": "Check Failed",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "id": 687,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 59
+          },
+          "id": 685,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.total_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Total Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 59
+          },
+          "id": 686,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.server_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Server Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 59
+          },
+          "id": 688,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "sortBy": "Mean",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.network_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Network Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 67
+          },
+          "id": 689,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.queue_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Server Queue Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 67
+          },
+          "id": 690,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.client_pre_send_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Client Pre-Send Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "ns"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 67
+          },
+          "id": 691,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "sortBy": "Mean",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, multiIf(${percentile:singlequote} = 'min', min(min),\n          ${percentile:singlequote} = 'mean', sum(count * mean) / nullIf(sum(count), 0),\n          max(`${percentile}`)) AS latency\nFROM `${Deployment}`.distributions\nWHERE metricName = 'NetClient.client_post_recv_latency'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Client Post-Recv Latency",
+          "type": "timeseries",
+          "description": "Latency in nanoseconds. Mean uses sample counts. Percentiles show the highest reported value per interval."
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "binBps"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 75
+          },
+          "id": 692,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'NetClient.request_throughput'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Request Throughput",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "showValues": false,
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "unit": "binBps"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 75
+          },
+          "id": 693,
+          "interval": "5s",
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "12.3.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "${DS_CH}"
+              },
+              "editorType": "sql",
+              "format": 0,
+              "meta": {
+                "builderOptions": {
+                  "columns": [],
+                  "database": "",
+                  "limit": 100,
+                  "mode": "list",
+                  "queryType": "table",
+                  "table": ""
+                }
+              },
+              "pluginVersion": "4.5.1",
+              "queryType": "timeseries",
+              "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, multiIf(${agg_by:singlequote} = 'all', 'all', ${agg_by:singlequote} = 'host', host,\n          if(empty(pod), host, concat(pod, '@', host))) AS ins,\n       instance AS op, sum(val) / $__interval_s AS throughput\nFROM `${Deployment}`.counters\nWHERE metricName = 'NetClient.response_throughput'\n  AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(host IN (${host:singlequote}), $host)\n  AND $__conditionalAll(pod IN (${pod:singlequote}), $pod)\n  AND (${instance_filter:singlequote} = '' OR match(ins, ${instance_filter:singlequote}))\n  AND (${op_filter:singlequote} = '' OR match(op, ${op_filter:singlequote}))\nGROUP BY time, ins, op\nORDER BY time",
+              "refId": "A"
+            }
+          ],
+          "title": "Response Throughput",
+          "type": "timeseries"
+        }
+      ],
+      "title": "NetClient",
+      "type": "row"
+    }
+  ],
+  "preload": false,
+  "refresh": "",
+  "schemaVersion": 42,
+  "tags": [
+    "3fs",
+    "network",
+    "rdma"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "includeAll": false,
+        "label": "DS_CH",
+        "name": "DS_CH",
+        "options": [],
+        "query": "grafana-clickhouse-datasource",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource",
+        "multi": false
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "includeAll": false,
+        "name": "Deployment",
+        "options": [],
+        "query": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "refresh": 1,
+        "regex": "",
+        "type": "query",
+        "label": "Deployment",
+        "multi": false
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT DISTINCT host FROM `${Deployment}`.counters\nWHERE $__timeFilter(TIMESTAMP)",
+        "includeAll": true,
+        "multi": true,
+        "name": "host",
+        "options": [],
+        "query": "SELECT DISTINCT host FROM `${Deployment}`.counters\nWHERE $__timeFilter(TIMESTAMP)",
+        "refresh": 2,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT DISTINCT pod FROM `${Deployment}`.counters\nWHERE $__timeFilter(TIMESTAMP) AND $__conditionalAll(host IN (${host:singlequote}), $host)",
+        "includeAll": true,
+        "multi": true,
+        "name": "pod",
+        "options": [],
+        "query": "SELECT DISTINCT pod FROM `${Deployment}`.counters\nWHERE $__timeFilter(TIMESTAMP) AND $__conditionalAll(host IN (${host:singlequote}), $host)",
+        "refresh": 2,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "allowCustomValue": false,
+        "current": {
+          "text": "pod",
+          "value": "pod"
+        },
+        "description": "Device splits tagged RDMA transfers by local interface. Metrics without an interface label stay grouped by pod.",
+        "label": "Group by",
+        "name": "agg_by",
+        "options": [
+          {
+            "text": "pod",
+            "value": "pod",
+            "selected": true
+          },
+          {
+            "text": "host",
+            "value": "host",
+            "selected": false
+          },
+          {
+            "text": "device",
+            "value": "device",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": "all",
+            "selected": false
+          }
+        ],
+        "query": "pod,host,device,all",
+        "type": "custom",
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "current": {
+          "text": "max",
+          "value": "max"
+        },
+        "includeAll": false,
+        "name": "percentile",
+        "options": [
+          {
+            "selected": false,
+            "text": "min",
+            "value": "min"
+          },
+          {
+            "selected": false,
+            "text": "mean",
+            "value": "mean"
+          },
+          {
+            "selected": false,
+            "text": "p50",
+            "value": "p50"
+          },
+          {
+            "selected": false,
+            "text": "p95",
+            "value": "p95"
+          },
+          {
+            "selected": false,
+            "text": "p99",
+            "value": "p99"
+          },
+          {
+            "selected": true,
+            "text": "max",
+            "value": "max"
+          }
+        ],
+        "query": "min, mean, p50, p95, p99, max",
+        "type": "custom",
+        "allowCustomValue": false,
+        "description": "Mean is weighted by sample count. Each percentile shows the highest reported percentile in the group and interval."
+      },
+      {
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "label": "Series regex",
+        "name": "instance_filter",
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "query": "",
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "label": "RPC method regex",
+        "name": "op_filter",
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "3FS Net",
+  "uid": "3fs-net",
+  "version": 1,
+  "weekStart": ""
+}

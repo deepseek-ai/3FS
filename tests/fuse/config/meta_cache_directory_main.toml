@@ -1,0 +1,35 @@
+[[common.log.categories]]
+categories = [ '.' ]
+handlers = [ 'normal' ]
+level = 'INFO'
+
+[[common.log.handlers]]
+async = false
+name = 'normal'
+start_level = 'NONE'
+writer_type = 'FILE'
+file_path = '{{ env.LOG_FILE }}'
+# The activation checker needs the full shard transition history.
+rotate = false
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = {{ env.PORT }}
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = 0
+
+[server.service]
+cache_nodes = [ 30001 ]
+# Cover all 128 logical shards using one 512 MiB table on the CI runner.
+shards_per_table = 128
+
+[server.service.mgmtd_client]
+mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+auto_heartbeat_interval = '2s'
+auto_refresh_interval = '2s'
+
+[server.service.fdb]
+clusterFile = '${FDB_UNITTEST_CLUSTER}'
+externalClientPath = '/lib/libfdb_c.so'

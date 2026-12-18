@@ -1,0 +1,51 @@
+[package]
+name = "chunk_engine"
+version = "0.1.11"
+authors.workspace = true
+edition = "2021"
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+anyhow = "1.0"
+blkreader = "0.1.2"
+byteorder = "1.5"
+cxx = "1.0"
+dashmap = "6.2"
+derse = { version = "0.2", features = ["tinyvec", "thin-vec"] }
+libc = "0.2"
+lockmap = "0.2.3"
+sfzhou-rocksdb = { version = "0.23.0" }
+sfzhou-librocksdb-sys = "0.17.2"
+rolling-file = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+static_assertions = "1.1"
+tinyvec = { version = "1.13", features = ["alloc"] }
+thin-vec = "0.2.20"
+toml = "0.9"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+hex = "0.4.3"
+foldhash = "0.2"
+crc-fast = "1.10"
+
+[dev-dependencies]
+clap = { version = "4.6", features = ["derive"] }
+colored = "3.1.1"
+comfy-table = "8.0.1"
+crc32c = "0.6"
+criterion = "0.8"
+human-units = "0.6"
+rand = "0.10"
+tempfile = "3.27"
+tokio = { version = "1.48", features = ["full"] }
+
+[build-dependencies]
+cxx-build = "1.0"
+
+[[bench]]
+name = "bench_allocator"
+harness = false

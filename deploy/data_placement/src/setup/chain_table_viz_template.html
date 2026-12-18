@@ -1,0 +1,767 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #fcfcfb;
+  --page: #f9f9f7;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11,11,11,0.10);
+  --cell: #e6e5df;            /* de-emphasis */
+  --accent-soft: #86b6ef;     /* outer level: EC column / same column, other disks */
+  --accent: #2a78d6;          /* selection: CR column, selected disk slot */
+  --accent-strong: #104281;   /* selected node */
+  --accent-wash: rgba(42,120,214,0.10);
+  --on-accent: #ffffff;
+  --on-accent-strong: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #1a1a19;
+    --page: #0d0d0d;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255,255,255,0.10);
+    --cell: #33332f;
+    --accent-soft: #184f95;
+    --accent: #3987e5;
+    --accent-strong: #9ec5f4;
+    --accent-wash: rgba(57,135,229,0.16);
+    --on-accent: #ffffff;
+    --on-accent-strong: #0b0b0b;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-1: #1a1a19;
+  --page: #0d0d0d;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255,255,255,0.10);
+  --cell: #33332f;
+  --accent-soft: #184f95;
+  --accent: #3987e5;
+  --accent-strong: #9ec5f4;
+  --accent-wash: rgba(57,135,229,0.16);
+  --on-accent: #ffffff;
+  --on-accent-strong: #0b0b0b;
+}
+* { box-sizing: border-box; }
+body.viz-root {
+  margin: 0; padding: 24px 32px 48px;
+  background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.sub, .caption { color: var(--text-secondary); margin: 0; }
+.caption { font-size: 13px; margin-bottom: 8px; max-width: 1040px; }
+.controls {
+  display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+  margin: 16px 0 12px; position: sticky; top: 0; z-index: 10;
+  background: var(--page); padding: 8px 0;
+}
+.controls label { color: var(--text-secondary); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+select {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px;
+}
+.kpis { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.kpi {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 14px; min-width: 180px;
+}
+.kpi .label { color: var(--text-secondary); font-size: 12px; }
+.kpi .value { font-size: 18px; font-weight: 600; }
+.kpi .note { color: var(--text-muted); font-size: 12px; }
+.statement { margin: 0 0 8px; max-width: 1040px; }
+.focus-line { margin: 0 0 16px; color: var(--text-secondary); max-width: 1040px; }
+.focus-line b { color: var(--text-primary); font-weight: 600; }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 16px 8px; margin-bottom: 20px;
+}
+.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin: 4px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+details { margin: 8px 0; }
+summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+table { border-collapse: collapse; font-size: 12px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 3px 12px 3px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 600; }
+.table-wrap { max-height: 420px; overflow: auto; }
+.col-detail + .col-detail { margin-top: 20px; border-top: 1px solid var(--grid); padding-top: 12px; }
+</style>
+<script type="text/javascript">__PLOTLYJS__</script>
+</head>
+<body class="viz-root">
+<header>
+  <h1 id="title"></h1>
+  <p class="sub" id="subtitle"></p>
+</header>
+
+<div class="controls">
+  <label>Disk slot <select id="slot-select"></select></label>
+  <label><span id="col-select-label">Column</span> <select id="col-select"></select></label>
+</div>
+
+<div class="kpis" id="kpis"></div>
+<p class="statement" id="statement"></p>
+<p class="focus-line" id="focus-line"></p>
+
+<section class="card">
+  <h2>Cluster map</h2>
+  <p class="caption" id="map-caption"></p>
+  <div class="legend" id="map-legend"></div>
+  <div id="map"></div>
+</section>
+
+<section class="card">
+  <h2>Disk slots across the chain tables</h2>
+  <p class="caption" id="overview-caption"></p>
+  <label><input type="checkbox" id="all-slots"> Show all disk slots</label>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--accent)"></i>selected disk slot</span>
+    <span id="other-slots" hidden><i class="dot" style="background:var(--text-muted)"></i>other disk slots</span>
+  </div>
+  <div id="overview"></div>
+</section>
+
+<section class="card">
+  <h2 id="slot-title">Disk slot detail</h2>
+  <p class="caption" id="slot-caption"></p>
+  <div class="legend" id="slot-legend"></div>
+  <div id="slot-detail"></div>
+</section>
+
+<section class="card">
+  <h2>Column detail</h2>
+  <p class="caption">The chains of the selected node's columns on the selected disk index. Every disk index
+    reuses the same pattern; only the disk digits in chain and target ids change.</p>
+  <div id="columns"></div>
+</section>
+
+<script type="application/json" id="viz-data">__DATA_JSON__</script>
+<script>
+(function () {
+'use strict';
+const DATA = JSON.parse(document.getElementById('viz-data').textContent);
+const C = DATA.cluster, TABLES = DATA.tables, ND = C.numDisks;
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const fmt = n => n.toLocaleString('en-US');
+const hostOf = pos => Math.floor(pos / C.nph);
+const numaOf = pos => pos % C.nph;
+const nodeTag = pos => C.nph > 1 ? `H${hostOf(pos)}·N${numaOf(pos)}` : `H${hostOf(pos)}`;
+const nodeName = pos => `${C.nodeIds[pos]} (${nodeTag(pos)})`;
+const roleName = T => `${T.type} · ${T.role}`;
+const isCR = T => T.type === 'CR';
+// Deployment batches (original cluster + capacity upgrades), as contiguous node-position ranges.
+const BATCHES = C.batches, MULTI = BATCHES.length > 1;
+const batchOf = pos => BATCHES.findIndex(b => pos >= b.start && pos < b.end);
+const batchName = i => `batch ${i + 1} (${BATCHES[i].label})`;
+const MAP_LEFT = MULTI ? 290 : 230;   // room for the 'batch k ┃' row prefix
+
+// The table with the finest columns (normally CR) drives the column select and the map grouping;
+// the other one (normally EC) is drawn as the enclosing level.
+const FINE = TABLES.reduce((a, t) => (t.matrixNodes < a.matrixNodes ? t : a));
+const COARSE = TABLES.find(t => t !== FINE) || null;
+const MAP_HS = Math.max(...TABLES.map(t => t.hostStripe));
+
+for (const T of TABLES) {
+  const n = T.chains.id.length;
+  T.numSlots = T.numStripes * ND;
+  T.block = {};                       // (column, disk) -> contiguous [start, end) in the table
+  for (let i = 0; i < n; i++) {
+    const key = T.chains.col[i] * ND + T.chains.disk[i];
+    const b = T.block[key];
+    if (!b) T.block[key] = [i, i + 1];
+    else { if (b[1] !== i) throw new Error(`${T.type}: column/disk block ${key} is not contiguous`); b[1] = i + 1; }
+  }
+  T.perDiskTargets = T.slotBlock * T.targetsPerChain / (T.hostStripe * C.nph);
+}
+
+const state = { focus: 0, disk: 0 };
+const stripeOf = (T, pos) => Math.floor(hostOf(pos) / T.hostStripe);
+const slotOf = T => stripeOf(T, state.focus) * ND + state.disk;
+const slotRange = (T, k) => [k * T.slotBlock, (k + 1) * T.slotBlock];
+const blockOf = (T, col, disk) => T.block[col * ND + disk];
+// Row of a node inside its stripe, in the order the chain table visits them: NUMA slot, then host.
+const rankInStripe = (T, pos) => numaOf(pos) * T.hostStripe + hostOf(pos) % T.hostStripe;
+const posOfRank = (T, s, r) => (s * T.hostStripe + r % T.hostStripe) * C.nph + Math.floor(r / T.hostStripe);
+const ecGroupOf = (T, i) => Math.floor(i / T.groupSize);   // global EC group index (groups are consecutive)
+
+function theme() {
+  const cs = getComputedStyle(document.body);
+  const v = name => cs.getPropertyValue(name).trim();
+  return {
+    surface: v('--surface-1'), primary: v('--text-primary'), secondary: v('--text-secondary'),
+    muted: v('--text-muted'), grid: v('--grid'), axis: v('--axis'), border: v('--border'),
+    cell: v('--cell'), accent: v('--accent'), soft: v('--accent-soft'), strong: v('--accent-strong'),
+    wash: v('--accent-wash'), onAccent: v('--on-accent'), onStrong: v('--on-accent-strong'),
+  };
+}
+function baseLayout(th, extra) {
+  return Object.assign({
+    paper_bgcolor: th.surface, plot_bgcolor: th.surface,
+    font: { family: FONT, size: 12, color: th.secondary },
+    hoverlabel: { bgcolor: th.surface, bordercolor: th.axis, font: { family: FONT, color: th.primary } },
+    showlegend: false,
+  }, extra);
+}
+function axis(th, extra) {
+  return Object.assign({
+    gridcolor: th.grid, gridwidth: 1, zeroline: false, linecolor: th.axis, linewidth: 1, showline: false,
+    tickfont: { color: th.secondary, size: 11, family: FONT }, title: { font: { color: th.secondary, size: 12 } },
+  }, extra);
+}
+const CONFIG = { displaylogo: false, responsive: true, modeBarButtonsToRemove: ['select2d', 'lasso2d'] };
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function legend(id, items) {
+  const box = document.getElementById(id);
+  box.replaceChildren();
+  for (const [cls, color, label] of items) {
+    const s = el('span');
+    const i = el('i', undefined, cls);
+    i.style.background = color;
+    s.appendChild(i);
+    s.appendChild(document.createTextNode(label));
+    box.appendChild(s);
+  }
+}
+const range = (a, b) => `${fmt(a)}–${fmt(b - 1)}`;
+
+// ---------------------------------------------------------------- controls
+function initControls() {
+  document.getElementById('all-slots').addEventListener('change', () => {
+    renderOverview(theme());
+    Plotly.Plots.resize(document.getElementById('overview'));
+  });
+  const ss = document.getElementById('slot-select');
+  const R = TABLES[0];
+  for (let k = 0; k < R.numSlots; k++) {
+    const o = el('option', `${k} — stripe ${Math.floor(k / ND)} · disk ${k % ND}`);
+    o.value = k;
+    ss.appendChild(o);
+  }
+  ss.addEventListener('change', e => {
+    const k = +e.target.value, s = Math.floor(k / ND), s0 = stripeOf(R, state.focus);
+    state.disk = k % ND;
+    state.focus += (s - s0) * R.hostStripe * C.nph;   // same node offset, new stripe
+    renderAll();
+  });
+
+  document.getElementById('col-select-label').textContent = `${FINE.type} column`;
+  const cs = document.getElementById('col-select');
+  FINE.columns.forEach((col, ci) => {
+    const h0 = hostOf(col.nodes[0]), h1 = hostOf(col.nodes[col.nodes.length - 1]);
+    const o = el('option', `${col.id} — stripe ${col.stripe}${C.nph > 1 ? ` · N${col.slot}` : ''} · H${h0}–H${h1}`);
+    o.value = ci;
+    cs.appendChild(o);
+  });
+  cs.addEventListener('change', e => { state.focus = FINE.columns[+e.target.value].nodes[0]; renderAll(); });
+}
+function syncControls() {
+  document.getElementById('slot-select').value = slotOf(TABLES[0]);
+  document.getElementById('col-select').value = FINE.nodeCol[state.focus];
+}
+
+// ---------------------------------------------------------------- header
+function renderHeader() {
+  const R = TABLES[0], ids = C.nodeIds;
+  document.getElementById('title').textContent = DATA.title;
+  document.getElementById('subtitle').textContent =
+    (MULTI ? `${fmt(ids.length)} nodes in ${BATCHES.length} batches (${BATCHES.map(b => b.label).join(' → ')})`
+           : `${fmt(ids.length)} nodes ${BATCHES[0].label}`) +
+    ` on ${fmt(C.numHosts)} hosts × ${C.nph} NUMA node(s) · ` +
+    `${ND} disks per node · host_stripe ${TABLES.map(t => t.hostStripe).join(' / ')}`;
+
+  const tiles = [];
+  for (const T of TABLES) {
+    const n = T.chains.id.length;
+    if (isCR(T)) tiles.push([roleName(T), `${fmt(n)} chains`,
+      [`${T.groupSize} replicas · ${T.columns.length} columns × ${T.matrixNodes} nodes`,
+       `${fmt(T.slotBlock)} chains per disk slot`]]);
+    else tiles.push([roleName(T), `${fmt(n / T.groupSize)} groups`,
+      [`${fmt(n)} single-target chains in groups of ${T.groupSize} · ${T.columns.length} columns × ${T.matrixNodes} nodes`,
+       `${fmt(T.slotBlock / T.groupSize)} groups (${fmt(T.slotBlock)} chains) per disk slot`]]);
+  }
+  if (MULTI) tiles.push(['Deployment batches', String(BATCHES.length),
+    BATCHES.map((b, i) => `${i + 1}: ${b.label} · ` + TABLES.map(T => `${T.type} ${b.prefixes[T.type]}`).join(' / '))]);
+  tiles.push(['Disk slots', fmt(R.numSlots),
+    [`${R.numStripes} stripes × ${ND} disk indexes`, `${R.hostStripe * C.nph} disks per slot (${R.hostStripe} hosts)`]]);
+  const k = document.getElementById('kpis');
+  k.replaceChildren();
+  for (const [label, value, notes] of tiles) {
+    const d = el('div', undefined, 'kpi');
+    d.appendChild(el('div', label, 'label'));
+    d.appendChild(el('div', value, 'value'));
+    for (const note of notes) d.appendChild(el('div', note, 'note'));
+    k.appendChild(d);
+  }
+
+  const st = document.getElementById('statement');
+  st.replaceChildren();
+  if (DATA.aligned) {
+    const [cr, ec] = TABLES;
+    st.appendChild(el('b', 'Disk slot k'));
+    st.appendChild(document.createTextNode(
+      ` = stripe ⌊k/${ND}⌋ on disk index k mod ${ND}: the same ${R.hostStripe * C.nph} disks hold ` +
+      `${roleName(cr)} chains at positions [${cr.slotBlock}·k, ${cr.slotBlock}·(k+1)) and ` +
+      `${roleName(ec)} groups at positions [${ec.slotBlock}·k, ${ec.slotBlock}·(k+1)) ` +
+      `(${ec.slotBlock / ec.groupSize} groups). Both runs are contiguous, so the k-th ${cr.type} block ` +
+      `and the k-th ${ec.type} block always land on the same disks.`));
+  } else if (TABLES.length > 1) {
+    st.textContent = `The ${TABLES.map(t => t.type).join(' and ')} disk slots do not line up: ${DATA.alignNote}.`;
+  }
+
+  const f = document.getElementById('focus-line');
+  f.replaceChildren();
+  const add = (t, bold) => f.appendChild(bold ? el('b', t) : document.createTextNode(t));
+  const k0 = slotOf(R);
+  add('Selected ');
+  add(`disk slot ${k0}`, true);
+  add(` (stripe ${Math.floor(k0 / ND)}, disk ${state.disk}): `);
+  TABLES.forEach((T, ti) => {
+    const [a, b] = slotRange(T, slotOf(T));
+    if (ti) add(DATA.aligned ? ' ↔ ' : ' · ');
+    add(`${roleName(T)}`, true);
+    add(` positions ${range(a, b)}`);
+    if (!isCR(T)) add(`, groups #${fmt(ecGroupOf(T, a))}–#${fmt(ecGroupOf(T, b - 1))}`);
+    add(` (${T.chains.id[a]} … ${T.chains.id[b - 1]})`);
+  });
+  add('. Node ');
+  add(nodeName(state.focus), true);
+  if (MULTI) add(` (${batchName(batchOf(state.focus))})`);
+  add(': ' + TABLES.map(T => `${T.type} column ${T.columns[T.nodeCol[state.focus]].id}`).join(' · ') + '.');
+}
+
+// ---------------------------------------------------------------- 1. cluster map
+let mapLookup = {};
+function renderMap(th) {
+  const N = FINE.matrixNodes, HS = MAP_HS, nph = C.nph, S = C.numHosts / HS;
+  const xOf = h => h + Math.floor(h / N);             // spacer column between FINE column runs
+  const yOf = (s, numa) => s * (nph + 1) + numa;      // spacer row between stripes
+  const W = HS + HS / N - 1, H = S * (nph + 1) - 1;
+  const z = Array.from({ length: H }, () => Array(W).fill(null));
+  const text = Array.from({ length: H }, () => Array(W).fill(''));
+  const fineCol = FINE.nodeCol[state.focus], coarseCol = COARSE ? COARSE.nodeCol[state.focus] : -1;
+  const level = pos => pos === state.focus ? 3 : FINE.nodeCol[pos] === fineCol ? 2
+    : (COARSE && COARSE.nodeCol[pos] === coarseCol) ? 1 : 0;
+  const rowCoarse = {};
+  mapLookup = {};
+  for (let pos = 0; pos < C.nodeIds.length; pos++) {
+    const host = hostOf(pos), numa = numaOf(pos), s = Math.floor(host / HS);
+    const x = xOf(host % HS), y = yOf(s, numa);
+    z[y][x] = level(pos);
+    let t = `<b>node ${C.nodeIds[pos]}</b><br>host H${host}` + (nph > 1 ? ` · NUMA N${numa}` : '') +
+            `<br>stripe ${s} → disk slots ${s * ND}–${s * ND + ND - 1}`;
+    for (const T of TABLES) {
+      const col = T.columns[T.nodeCol[pos]];
+      t += `<br>${roleName(T)}: column ${col.id} (matrix node ${col.nodes.indexOf(pos) + 1}/${T.matrixNodes}), ` +
+           `${T.perDiskTargets} targets per disk`;
+    }
+    if (MULTI) t += `<br>${batchName(batchOf(pos))}`;
+    text[y][x] = t;
+    mapLookup[`${x},${y}`] = pos;
+    if (COARSE) (rowCoarse[y] = rowCoarse[y] || new Set()).add(COARSE.columns[COARSE.nodeCol[pos]].id);
+  }
+
+  const annotations = [];
+  const plotWidth = Math.max(300, document.getElementById('map').clientWidth - MAP_LEFT);
+  if (N * plotWidth / W >= 40) {
+    FINE.columns.forEach(col => {
+      const h0 = hostOf(col.nodes[0]) % HS, h1 = hostOf(col.nodes[N - 1]) % HS;
+      const center = col.nodes[Math.floor((N - 1) / 2)];
+      let lv = level(center);
+      if (N % 2 === 0 && lv === 3) lv = 2;   // label sits between two cells
+      const color = lv === 3 ? th.onStrong : lv === 2 ? th.onAccent : lv === 1 ? th.primary : th.secondary;
+      annotations.push({ x: (xOf(h0) + xOf(h1)) / 2, y: yOf(Math.floor(hostOf(col.nodes[0]) / HS), col.slot),
+                         text: String(col.id), showarrow: false, font: { size: 11, color, family: FONT } });
+    });
+  }
+
+  const selStripe = Math.floor(hostOf(state.focus) / HS);
+  const rowTicks = [], rowText = [];
+  for (let s = 0; s < S; s++) for (let numa = 0; numa < nph; numa++) {
+    const y = yOf(s, numa);
+    const h0 = s * HS, h1 = h0 + HS - 1;
+    let t = numa === 0 ? `stripe ${s} · H${h0}–H${h1}` : '';
+    const bs = batchOf(h0 * nph);
+    if (MULTI && numa === 0 && BATCHES[bs].start === h0 * nph) t = `batch ${bs + 1} ┃ ` + t;
+    if (nph > 1) t += (t ? ' · ' : '') + `N${numa}`;
+    if (COARSE && rowCoarse[y] && rowCoarse[y].size <= 2) t += ` · ${COARSE.type} ${[...rowCoarse[y]].join(',')}`;
+    rowTicks.push(y);
+    rowText.push((s === selStripe ? '▸ ' : '') + t);
+  }
+  const colTicks = [], colText = [];
+  for (let b = 0; b < HS / N; b++) { colTicks.push(xOf(b * N)); colText.push(`+${b * N}`); }
+
+  const L = 4, eps = 1e-6, colors = [th.cell, th.soft, th.accent, th.strong], colorscale = [];
+  colors.forEach((c, i) => {
+    colorscale.push([Math.max(0, (i - 0.5) / (L - 1)), c]);
+    colorscale.push([Math.min(1, (i + 0.5) / (L - 1)) - (i < L - 1 ? eps : 0), c]);
+  });
+  const trace = { type: 'heatmap', z, text, hovertemplate: '%{text}<extra></extra>', zmin: 0, zmax: L - 1,
+                  showscale: false, xgap: 2, ygap: 2, hoverongaps: false, colorscale };
+  Plotly.react('map', [trace], baseLayout(th, {
+    height: H * 22 + 70,
+    margin: { l: MAP_LEFT, r: 10, t: 40, b: 10 },
+    xaxis: axis(th, { side: 'top', tickvals: colTicks, ticktext: colText, showgrid: false,
+                      title: { text: 'host offset within stripe' } }),
+    yaxis: axis(th, { autorange: 'reversed', tickvals: rowTicks, ticktext: rowText, showgrid: false }),
+    annotations,
+  }), CONFIG);
+
+  const items = [['swatch', th.strong, 'selected node'],
+                 ['swatch', th.accent, `its ${roleName(FINE)} column (chain peers)`]];
+  if (COARSE) items.push(['swatch', th.soft, `rest of its ${roleName(COARSE)} column (group peers)`]);
+  items.push(['swatch', th.cell, 'other nodes']);
+  legend('map-legend', items);
+  document.getElementById('map-caption').textContent =
+    `Each row is one NUMA slot of a ${HS}-host stripe; each cell is a node, and vertically adjacent cells in a ` +
+    `stripe are the same physical host. A ${FINE.type} column is a labelled run of ${FINE.matrixNodes} cells ` +
+    (COARSE ? `and a ${COARSE.type} column spans ${COARSE.matrixNodes} cells` : '') +
+    `; all chains stay inside one column, so peers are always on different hosts. A stripe on one disk index is a ` +
+    `disk slot (▸ marks the selected stripe). Click a node to select it.`;
+}
+
+// ---------------------------------------------------------------- 2. overview: disk slots across the tables
+function renderOverview(th) {
+  const all = document.getElementById('all-slots').checked;
+  document.getElementById('other-slots').hidden = !all;
+  const P = TABLES.length, gap = all ? 0.1 : 0.16, h = (1 - gap * (P - 1)) / P;
+  const traces = [], shapes = [], annotations = [], layout = {};
+  const maxSlots = Math.max(...TABLES.map(t => t.numSlots));
+  TABLES.forEach((T, p) => {
+    const yName = p ? `y${p + 1}` : 'y', yKey = p ? `yaxis${p + 1}` : 'yaxis';
+    const k = slotOf(T), [a, b] = slotRange(T, k), kc = T.targetsPerChain, n = T.chains.id.length;
+    const mk = () => ({ x: [], y: [], customdata: [] });
+    const other = mk(), sel = mk();
+    const start = all ? 0 : a, end = all ? n : b;
+    // Give the selected slot the full axis in both panels, even when their
+    // chain counts differ. Keep absolute table positions in labels and hovers.
+    const xOf = i => (i - start + 0.5) / T.slotBlock;
+    for (let i = start; i < end; i++) {
+      const bucket = i >= a && i < b ? sel : other;
+      const xs = xOf(i);
+      for (let j = 0; j < kc; j++) {
+        const pos = T.chains.node[i * kc + j];
+        bucket.x.push(xs); bucket.y.push(pos);
+        bucket.customdata.push([T.chains.id[i], C.nodeIds[pos], nodeTag(pos), T.chains.disk[i], fmt(i), pos,
+                                Math.floor(i / T.slotBlock)]);
+      }
+    }
+    const hover = `${T.type} position %{customdata[4]} · disk slot %{customdata[6]}` +
+                  '<br>chain %{customdata[0]} · disk %{customdata[3]}<br>node %{customdata[1]} (%{customdata[2]})<extra></extra>';
+    if (all) traces.push(Object.assign(other, { type: 'scattergl', mode: 'markers', yaxis: yName, hovertemplate: hover,
+                                       marker: { size: 3, color: th.muted, opacity: 0.5 } }));
+    traces.push(Object.assign(sel, { type: 'scattergl', mode: 'markers', xaxis: !all && p ? `x${p + 1}` : 'x',
+                                     yaxis: yName, hovertemplate: hover, marker: { size: all ? 5 : 7, color: th.accent } }));
+    const top = 1 - p * (h + gap);
+    const nps = T.hostStripe * C.nph, yt = [], ytt = [];
+    if (all) {
+      for (let s = 0; s < T.numStripes; s++) { yt.push(s * nps); ytt.push(`${C.nodeIds[s * nps]}`); }
+    } else {
+      const first = stripeOf(T, state.focus) * nps;
+      for (let i = first; i < first + nps; i += Math.ceil(nps / 10)) {
+        yt.push(i); ytt.push(String(C.nodeIds[i]));
+      }
+      const ticks = [];
+      for (let i = a; i < b; i += Math.ceil(T.slotBlock / 10)) ticks.push(i);
+      layout[p ? `xaxis${p + 1}` : 'xaxis'] = axis(th, {
+        anchor: yName, matches: p ? 'x' : undefined, range: [0, 1], showgrid: false,
+        tickvals: ticks.map(xOf), ticktext: ticks.map(fmt),
+        title: { text: `Table position · disk slot ${k} · disk index ${state.disk}`, standoff: 8 },
+      });
+    }
+    layout[yKey] = axis(th, { domain: [top - h, top], autorange: 'reversed', tickvals: yt, ticktext: ytt,
+                              title: { text: 'node' } });
+    annotations.push({ xref: 'paper', yref: `${yName} domain`, x: 0, y: 1, xanchor: 'left', yanchor: 'bottom',
+                       text: `<b>${roleName(T)}</b> · ${fmt(T.slotBlock)} ${isCR(T) ? 'chains' : `chains (${T.slotBlock / T.groupSize} groups)`}` +
+                             (all ? ' per disk slot' : ` · positions ${range(a, b)}`),
+                       showarrow: false, font: { size: 12, color: th.primary } });
+    if (!all) return;
+    shapes.push({ type: 'rect', xref: 'x', yref: `${yName} domain`, x0: k, x1: k + 1, y0: 0, y1: 1,
+                  fillcolor: th.wash, line: { width: 0 }, layer: 'below' });
+    for (let s = 1; s < T.numStripes; s++)
+      shapes.push({ type: 'line', xref: 'x', yref: `${yName} domain`, x0: s * ND, x1: s * ND, y0: 0, y1: 1,
+                    line: { color: th.axis, width: 1 } });
+  });
+  const R = TABLES[0];
+  if (all) {
+    const xt = [], xtt = [];
+    if (MULTI) BATCHES.forEach((b, i) => {
+      if (i === 0) return;
+      const x = Math.floor(hostOf(b.start) / R.hostStripe) * ND;
+      shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1,
+                    line: { color: th.secondary, width: 2 } });
+      annotations.push({ xref: 'x', yref: 'paper', x, y: 1, xanchor: 'left', yanchor: 'bottom', yshift: 14,
+                         text: `▸ ${batchName(i)}`, showarrow: false, font: { size: 12, color: th.primary } });
+    });
+    // Center ticks on slots. Disk indices restart at zero in each stripe.
+    const step = Math.ceil(maxSlots / 16);
+    for (let k = 0; k < maxSlots; k += step) {
+      xt.push(k + 0.5);
+      xtt.push(maxSlots === ND ? fmt(k) : `${fmt(k)} / ${k % ND}`);
+    }
+    layout.xaxis = axis(th, { anchor: P > 1 ? `y${P}` : 'y', range: [0, maxSlots],
+                             tickvals: xt, ticktext: xtt, showgrid: false,
+                             title: { text: 'Disk slot / disk index', standoff: 8 } });
+  }
+  const plot = document.getElementById('overview');
+  const margin = { l: 70, r: 20, t: MULTI ? 50 : 30, b: 58 };
+  const plotWidth = Math.max(400, ...TABLES.map(t => all ? t.numSlots * t.perDiskTargets * 8 : t.slotBlock * 32));
+  plot.style.maxWidth = `${margin.l + plotWidth + margin.r}px`;
+  plot.style.height = `${P * 230 + 130}px`;
+  Plotly.react(plot, traces, baseLayout(th, Object.assign(layout, {
+    margin,
+    shapes, annotations,
+  })), CONFIG);
+
+  document.getElementById('overview-caption').textContent = !all
+    ? `Disk slot ${slotOf(R)} · disk ${state.disk}. Each dot is a target at its chain-table position (x) and node (y). ` +
+      'Use the disk slot selector to change slots or click a dot to select its node.'
+    : 'Each dot is a target. The x-axis shows the disk slot and the y-axis shows the node. ' +
+    (maxSlots === ND ? 'With one stripe, the disk slot equals the disk index. ' :
+      'Ticks show slot / disk index. The disk index restarts at zero in each stripe. ') +
+    (MULTI ? 'Thick lines mark where each capacity-upgrade batch was appended to the tables. ' : '') +
+    `Drag to zoom (panels zoom together); click a dot to select its disk slot and node.`;
+}
+
+// ---------------------------------------------------------------- 3. disk slot detail
+function renderSlotDetail(th) {
+  const P = TABLES.length, gap = 0.06, w = (1 - gap * (P - 1)) / P;
+  const traces = [], shapes = [], annotations = [], layout = {};
+  const R = TABLES[0];
+  const rows = Math.max(...TABLES.map(T => T.hostStripe * C.nph));
+  TABLES.forEach((T, p) => {
+    const xName = p ? `x${p + 1}` : 'x', yName = p ? `y${p + 1}` : 'y';
+    const xKey = p ? `xaxis${p + 1}` : 'xaxis', yKey = p ? `yaxis${p + 1}` : 'yaxis';
+    const k = slotOf(T), s = Math.floor(k / ND), [a, b] = slotRange(T, k), kc = T.targetsPerChain;
+    const fc = T.nodeCol[state.focus];
+    const mk = () => ({ x: [], y: [], customdata: [] });
+    const pts = [mk(), mk()], lines = [{ x: [], y: [] }, { x: [], y: [] }];   // [other columns, focus column]
+    for (let i = a; i < b; i++) {
+      const f = T.chains.col[i] === fc ? 1 : 0, ranks = [];
+      for (let j = 0; j < kc; j++) {
+        const pos = T.chains.node[i * kc + j], r = rankInStripe(T, pos);
+        ranks.push(r);
+        const extra = isCR(T) ? (j === 0 ? 'head (1st target)' : `successor ${j}`)
+          : `group #${fmt(ecGroupOf(T, i))} · shard ${i % T.groupSize + 1}/${T.groupSize}`;
+        pts[f].x.push(i); pts[f].y.push(r);
+        pts[f].customdata.push([T.chains.id[i], C.nodeIds[pos], nodeTag(pos), fmt(i), extra,
+                                T.columns[T.chains.col[i]].id, pos]);
+      }
+      if (kc > 1) { lines[f].x.push(i, i, null); lines[f].y.push(Math.min(...ranks), Math.max(...ranks), null); }
+    }
+    const hover = `<b>${T.type} chain %{customdata[0]}</b><br>position %{customdata[3]} · %{customdata[4]}` +
+                  '<br>node %{customdata[1]} (%{customdata[2]}) · column %{customdata[5]}<extra></extra>';
+    const colors = [th.muted, th.accent];
+    [0, 1].forEach(f => {
+      if (kc > 1) traces.push({ type: 'scatter', mode: 'lines', x: lines[f].x, y: lines[f].y, xaxis: xName, yaxis: yName,
+                                hoverinfo: 'skip', line: { color: colors[f], width: f ? 2 : 1 }, opacity: f ? 1 : 0.6 });
+      traces.push(Object.assign(pts[f], { type: 'scattergl', mode: 'markers', xaxis: xName, yaxis: yName,
+                                          hovertemplate: hover,
+                                          marker: { size: f ? 7 : 5, color: colors[f], opacity: f ? 1 : 0.7 } }));
+    });
+    if (!isCR(T)) for (let g = a + T.groupSize; g < b; g += T.groupSize)
+      shapes.push({ type: 'line', xref: xName, yref: `${yName} domain`, x0: g - 0.5, x1: g - 0.5, y0: 0, y1: 1,
+                    line: { color: th.grid, width: 1 }, layer: 'below' });
+
+    const nRows = T.hostStripe * C.nph, step = FINE.hostStripe === T.hostStripe ? FINE.matrixNodes : T.matrixNodes;
+    const yt = [], ytt = [];
+    for (let r = 0; r < nRows; r += step) { yt.push(r); ytt.push(nodeName(posOfRank(T, s, r))); }
+    const x0 = p * (w + gap);
+    const padX = 1 + (b - a) * 0.01;   // keep edge markers whole (scattergl clips at the axes)
+    layout[xKey] = axis(th, { domain: [x0, x0 + w], anchor: yName, range: [a - padX, b - 1 + padX], showgrid: false,
+                              title: { text: `${T.type} table position` }, tickformat: ',d' });
+    layout[yKey] = axis(th, { anchor: xName, range: [nRows - 0.2, -0.8], tickvals: yt, ticktext: ytt,
+                              showticklabels: p === 0 || !DATA.aligned,
+                              matches: p && DATA.aligned ? 'y' : undefined });
+    annotations.push({ xref: `${xName} domain`, yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom',
+                       showarrow: false, font: { size: 12, color: th.primary },
+                       text: `<b>${roleName(T)}</b> · ${b - a} chains` + (isCR(T) ? '' : ` = ${(b - a) / T.groupSize} groups`) +
+                             ` · positions ${range(a, b)}` });
+  });
+  Plotly.react('slot-detail', traces, baseLayout(th, Object.assign(layout, {
+    height: Math.min(900, Math.max(320, rows * 10 + 130)),
+    margin: { l: 130, r: 20, t: 40, b: 60 },
+    shapes, annotations,
+  })), CONFIG);
+
+  const k = slotOf(R);
+  document.getElementById('slot-title').textContent =
+    `Disk slot ${k}: stripe ${Math.floor(k / ND)} × disk ${state.disk} (${R.hostStripe * C.nph} disks)`;
+  const items = [];
+  TABLES.forEach(T => items.push(['dot', th.accent, `${T.type} column ${T.columns[T.nodeCol[state.focus]].id} (selected node's)`]));
+  items.push(['dot', th.muted, 'other columns in this disk slot']);
+  legend('slot-legend', items);
+  const cr = TABLES.find(isCR), ec = TABLES.find(t => !isCR(t));
+  document.getElementById('slot-caption').textContent =
+    `Rows are the disk slot's ${R.hostStripe * C.nph} disks (one per node of the stripe, NUMA slot then host, the order ` +
+    `the table visits them); x is the chain-table position${P > 1 ? ' in each table' : ''}. ` +
+    (cr ? `Each ${cr.type} chain is a vertical segment joining its ${cr.groupSize} replicas. ` : '') +
+    (ec ? `${ec.type} chains are single targets; hairlines split them into groups of ${ec.groupSize}, each on ` +
+          `${ec.groupSize} different hosts. ` : '') +
+    (P > 1 && DATA.aligned ? 'Rows are shared, so a row is one physical disk carrying both metadata and payload targets. ' : '') +
+    'Click a dot to select its node.';
+}
+
+// ---------------------------------------------------------------- 4. column detail (one per table)
+function initColumns() {
+  const box = document.getElementById('columns');
+  TABLES.forEach((T, ti) => {
+    const d = el('div', undefined, 'col-detail');
+    d.appendChild(el('h2', '')).id = `col-title-${ti}`;
+    d.appendChild(el('p', '', 'caption')).id = `col-caption-${ti}`;
+    d.appendChild(el('div')).id = `col-plot-${ti}`;
+    const det = el('details');
+    det.appendChild(el('summary', 'Table view')).id = `col-summary-${ti}`;
+    const wrap = el('div', undefined, 'table-wrap');
+    wrap.appendChild(el('table')).id = `col-table-${ti}`;
+    det.appendChild(wrap);
+    d.appendChild(det);
+    box.appendChild(d);
+  });
+}
+function renderColumn(th, T, ti) {
+  const ci = T.nodeCol[state.focus], col = T.columns[ci], N = T.matrixNodes;
+  const [a, b] = blockOf(T, ci, state.disk), k = T.targetsPerChain, cr = isCR(T);
+  const xIdx = {};
+  col.nodes.forEach((p, i) => { xIdx[p] = i; });
+  const rowOf = i => cr ? i - a : T.chains.group[i] - 1;
+  const numRows = cr ? b - a : T.chains.group[b - 1];
+  const rowText = Array(numRows).fill('');
+  for (let i = a; i < b; i++) {
+    const r = rowOf(i);
+    if (cr) rowText[r] = String(T.chains.id[i]);
+    else if (!rowText[r]) rowText[r] = `#${fmt(ecGroupOf(T, i))} · ${T.chains.id[i]}–${String(T.chains.id[i] + T.groupSize - 1).slice(-3)}`;
+  }
+  const heads = {};
+  if (cr) for (let i = a; i < b; i++) { const p = T.chains.node[i * k]; heads[p] = (heads[p] || 0) + 1; }
+
+  const lineX = [], lineY = [], mk = () => ({ x: [], y: [], text: [] });
+  const headPts = mk(), succPts = mk();
+  for (let i = a; i < b; i++) {
+    const r = rowOf(i), xs = [];
+    for (let j = 0; j < k; j++) {
+      const p = T.chains.node[i * k + j], x = xIdx[p];
+      xs.push(x);
+      let hv = `<b>chain ${T.chains.id[i]}</b><br>target ${T.chains.tid[i * k + j]}<br>node ${nodeName(p)} · disk ${state.disk}`;
+      hv += cr ? `<br>${j === 0 ? 'head' : `successor ${j}`} (${j + 1}/${k}) · node heads ${heads[p] || 0} of ${b - a} chains here`
+               : `<br>EC group #${fmt(ecGroupOf(T, i))} · shard ${i % T.groupSize + 1}/${T.groupSize}`;
+      hv += `<br>table position ${fmt(i)}`;
+      const pts = cr && j > 0 ? succPts : headPts;
+      pts.x.push(x); pts.y.push(r); pts.text.push(hv);
+    }
+    if (cr) { lineX.push(Math.min(...xs), Math.max(...xs), null); lineY.push(r, r, null); }
+  }
+  const traces = [];
+  if (cr) traces.push({ type: 'scatter', mode: 'lines', x: lineX, y: lineY, hoverinfo: 'skip',
+                        line: { color: th.accent, width: 2 }, showlegend: false });
+  traces.push({ type: 'scatter', mode: 'markers', name: cr ? 'head target (1st in chain)' : 'shard',
+                x: headPts.x, y: headPts.y, text: headPts.text, hovertemplate: '%{text}<extra></extra>',
+                marker: { size: 12, color: th.accent, line: { color: th.surface, width: 2 } } });
+  if (cr) traces.push({ type: 'scatter', mode: 'markers', name: 'successor target',
+                        x: succPts.x, y: succPts.y, text: succPts.text, hovertemplate: '%{text}<extra></extra>',
+                        marker: { size: 12, color: th.surface, line: { color: th.accent, width: 2 } } });
+  const div = `col-plot-${ti}`;
+  Plotly.react(div, traces, baseLayout(th, {
+    height: Math.max(220, numRows * 24 + 150),
+    margin: { l: 190, r: 20, t: 70, b: cr ? 50 : 20 },
+    showlegend: cr,
+    legend: { orientation: 'h', x: 0, y: 0, yanchor: 'top', yref: 'container', font: { color: th.secondary } },
+    xaxis: axis(th, { side: 'top', tickvals: col.nodes.map((_, i) => i), ticktext: col.nodes.map(p => `${C.nodeIds[p]}<br>${nodeTag(p)}`),
+                      range: [-0.5, N - 0.5], tickangle: 0 }),
+    yaxis: axis(th, { tickvals: [...Array(numRows).keys()], ticktext: rowText, range: [numRows - 0.5, -0.5] }),
+  }), CONFIG);
+
+  document.getElementById(`col-title-${ti}`).textContent =
+    `${roleName(T)} · column ${col.id} · disk ${state.disk}: ` +
+    (cr ? `${b - a} chains` : `${(b - a) / T.groupSize} groups of ${T.groupSize}`);
+  document.getElementById(`col-caption-${ti}`).textContent = cr
+    ? `One row per chain; the line joins its ${k} replicas (filled = head). Positions ${range(a, b)}.`
+    : `One row per EC group of ${T.groupSize} consecutive single-target chains; a row never repeats a host, so one ` +
+      `host failure costs at most one shard per group. Positions ${range(a, b)}.`;
+
+  document.getElementById(`col-summary-${ti}`).textContent = `Table view: ${b - a} chains`;
+  const tbl = document.getElementById(`col-table-${ti}`);
+  tbl.replaceChildren();
+  const head = el('tr');
+  ['position', 'chain id'].concat(cr ? [] : ['EC group'])
+    .concat([...Array(k).keys()].map(j => cr ? (j ? `successor ${j}` : 'head target') : 'target'))
+    .forEach(c => head.appendChild(el('th', c)));
+  const thead = el('thead'); thead.appendChild(head); tbl.appendChild(thead);
+  const tbody = el('tbody');
+  for (let i = a; i < b; i++) {
+    const tr = el('tr');
+    tr.appendChild(el('td', fmt(i)));
+    tr.appendChild(el('td', String(T.chains.id[i])));
+    if (!cr) tr.appendChild(el('td', `#${fmt(ecGroupOf(T, i))}`));
+    for (let j = 0; j < k; j++) tr.appendChild(el('td', `${T.chains.tid[i * k + j]} @ ${nodeName(T.chains.node[i * k + j])}`));
+    tbody.appendChild(tr);
+  }
+  tbl.appendChild(tbody);
+}
+
+// ---------------------------------------------------------------- wiring
+function renderAll() {
+  const th = theme();
+  syncControls();
+  renderHeader();
+  renderMap(th);
+  renderOverview(th);
+  renderSlotDetail(th);
+  TABLES.forEach((T, ti) => renderColumn(th, T, ti));
+}
+
+initControls();
+initColumns();
+renderAll();
+document.getElementById('map').on('plotly_click', ev => {
+  const p = ev.points[0], pos = mapLookup[`${p.x},${p.y}`];
+  if (pos !== undefined) { state.focus = pos; renderAll(); }
+});
+document.getElementById('overview').on('plotly_click', ev => {
+  const p = ev.points[0];
+  if (!p || !p.customdata) return;
+  state.focus = p.customdata[5];
+  state.disk = p.customdata[3];
+  renderAll();
+});
+document.getElementById('slot-detail').on('plotly_click', ev => {
+  const p = ev.points[0];
+  if (!p || !p.customdata) return;
+  state.focus = p.customdata[6];
+  renderAll();
+});
+const mq = window.matchMedia('(prefers-color-scheme: dark)');
+if (mq.addEventListener) mq.addEventListener('change', renderAll);
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => renderMap(theme()), 150); });
+})();
+</script>
+</body>
+</html>

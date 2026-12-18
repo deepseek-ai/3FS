@@ -1,0 +1,14 @@
+/* Keeps Boost, glog and gflags private to libhf3fs_api_shared.so. --exclude-libs hides what their
+   archives define; this hides what the objects of the library define with them: their inline
+   functions, template instantiations, vtables and type information, and instantiations of other
+   templates (std, fmt) over their types. The library then shares none of it with another version
+   of them in the process that loads it.
+
+   A mangled name contains "5boost" or "6google" (the namespace of glog and gflags) when it names
+   one of them. That includes functions of this library with such a type in their signature: a
+   caller outside could not pass one of the right version anyway. */
+{
+  local:
+    _Z*5boost*;
+    _Z*6google*;
+};

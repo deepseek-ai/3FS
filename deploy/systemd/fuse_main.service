@@ -1,0 +1,22 @@
+[Unit]
+Description=3FS fuse_main Client
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+LimitCORE=infinity
+TimeoutStopSec=2m
+Restart=on-failure
+RestartSec=5s
+LogsDirectory=hf3fs
+WorkingDirectory=/var/log/hf3fs
+Environment="LD_LIBRARY_PATH=/opt/hf3fs/lib"
+Environment="MALLOC_CONF=prof:true,prof_active:false,background_thread:true"
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/hf3fs/bin"
+ExecStart=/opt/hf3fs/bin/hf3fs_fuse_main --launcher_cfg /opt/hf3fs/etc/hf3fs_fuse_main_launcher.toml
+
+[Install]
+WantedBy=multi-user.target

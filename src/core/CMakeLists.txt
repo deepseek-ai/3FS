@@ -1,0 +1,5 @@
+add_subdirectory(app)
+add_subdirectory(service)
+add_subdirectory(new_service)
+add_subdirectory(user)
+add_subdirectory(user_token)

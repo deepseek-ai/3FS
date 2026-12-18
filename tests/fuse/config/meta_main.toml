@@ -1,0 +1,86 @@
+[[common.log.categories]]
+categories = [ '.' ]
+handlers = [ 'normal' ]
+
+[[common.log.handlers]]
+async = true
+name = 'normal'
+start_level = 'NONE'
+writer_type = 'FILE'
+file_path = '{{ env.LOG_FILE }}'
+# Keep audit failure evidence until the end-of-suite check.
+rotate = false
+
+[server]
+num_gc_storage_clients = 1
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = {{ env.PORT }}
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = 0
+
+[server.mgmtd_client]
+mgmtd_server_addresses = [ 'RDMA://${ADDRESS}:${MGMTD_PORT}' ]
+auto_extend_client_session_interval = '2s'
+auto_heartbeat_interval = '2s'
+auto_refresh_interval = '2s'
+
+[server.meta]
+authenticate = true
+authenticate_allow_any_uid = true
+allow_owner_change_immutable = true
+enable_blob_dir = true
+lazy_eof = true
+otrunc_completion_hint = true
+time_granularity = '1us'
+# Exercise progressive files throughout the suite, including blob-directory parents.
+progressive_stripe_default = [8, 4]
+dynamic_stripe = true
+dynamic_stripe_initial = 1
+dynamic_stripe_initial_file_size = '0'
+dynamic_stripe_growth = 2
+iflags_chain_allocation = true
+idempotent_record_clean = '1min'
+idempotent_record_expire = '5min'
+idempotent_remove = true
+idempotent_rename = true
+test_random_layout_version = true
+
+[server.meta.read_sessions]
+enable = true
+
+[server.meta.gc]
+# Keep transactional write-session checks in the namespace regression suite.
+# Ordinary file reclamation still observes the read-session minimum delay.
+session_check_mode = 'fdb'
+# This all-FDB test cluster exercises namespace behavior without the production entry wait.
+session_snapshot_max_age = '1us'
+session_check_grace = '0s'
+gc_file_delay = '5s'
+gc_file_delay_steps = []
+
+[server.kv_engine.fdb]
+casual_read_risky = true
+clusterFile = '${FDB_UNITTEST_CLUSTER}'
+externalClientPath = '/lib/libfdb_c.so'
+
+[server.meta.atime]
+enable = true
+check_interval = '100ms'
+flush_min_count = 1
+flush_max_delay = '1s'
+atime_granularity = '1s'
+relatime_threshold = '2s'
+dedup_interval = '3s'
+
+[server.storage_client]
+implementation_type = 'Blob'
+
+# With no directory this exercises BYPASS; after online activation, cached reads.
+[server.meta.meta_cache]
+enable_read = true
+capacity_bytes = '64MB'
+list_capacity_bytes = '64MB'

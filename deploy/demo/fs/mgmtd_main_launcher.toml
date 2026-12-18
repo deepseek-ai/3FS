@@ -1,0 +1,3 @@
+cluster_id = 'demo_fs'
+fdb.clusterFile = 'fdb.cluster'
+kv_engine.fdb.clusterFile = 'fdb.cluster'

@@ -1,0 +1,69 @@
+[server.mgmtd]
+mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']
+auto_refresh_interval = '1s'
+
+[server.targets]
+target_paths = ['data']
+target_num_per_path = 7
+allow_disk_without_uuid = true
+meta_cache_max_size = '1MB'
+storage_target.enable_append_optimization = true
+storage_target.use_64kib_extents = true
+
+[[server.base.groups]]
+listener.listen_port = 8002
+
+[[server.base.groups]]
+network_type = 'LOCAL'
+listener.listen_port = 9002
+
+[server.base.thread_pool]
+num_io_threads = 4
+num_proc_threads = 8
+
+[server.aio_read_worker]
+num_threads = 4
+min_complete = 1
+
+[server.storage]
+max_num_results_per_query = 1024
+post_buffer_per_bytes = '4MB'
+max_concurrent_rdma_reads = 32
+max_concurrent_rdma_writes = 1024
+max_rdma_read_bandwidth_ratio = 0.45
+rdma_transmission_req_timeout = '1s'
+reject_non_blob_client = true
+write_worker.num_threads = 8
+admin_auth.enabled = true
+
+# Allocate on demand on the demo disk.
+[server.allocate_worker]
+min_remain_groups = 0
+max_remain_groups = 1
+
+# 512 MiB total, shared across all targets.
+[server.buffer_pool]
+rdmabuf_count = 64
+rdmabuf_size = '4MB'
+big_rdmabuf_count = 4
+big_rdmabuf_size = '64MB'
+
+[server.forward_client]
+default_timeout = '10s'
+io_worker.transport_pool.max_connections = 4
+
+[server.sync_worker]
+batch_size = 32
+sync_start_timeout = '120s'
+enable_paged_sync = true
+
+[server.top_chunks]
+interval = '1min'
+k = 30
+sample = 1.0
+threshold = 500
+
+[server.hot_chunk_cache]
+enable = true
+capacity = '256MB'
+shards = 32

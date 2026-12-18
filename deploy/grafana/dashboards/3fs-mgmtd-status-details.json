@@ -1,0 +1,492 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Node status history and replica states for abnormal chains, reported by the primary mgmtd.",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Server Details",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "state-timeline",
+      "title": "Server Status Timeline",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "5s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(instance, ' / primary@', host) AS series,\n       max(val) AS status\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(replaceRegexpOne(instance, '_[0-9]+$', '') IN (${ServerType:singlequote}), $ServerType)\n  AND $__conditionalAll(instance IN (${Server:singlequote}), $Server)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Each series shows one node and the primary that reported it. Each interval shows the highest status code observed.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "PRIMARY_MGMTD",
+                  "color": "blue",
+                  "index": 0
+                },
+                "2": {
+                  "text": "HEARTBEAT_CONNECTED",
+                  "color": "green",
+                  "index": 1
+                },
+                "3": {
+                  "text": "HEARTBEAT_CONNECTING",
+                  "color": "yellow",
+                  "index": 2
+                },
+                "4": {
+                  "text": "HEARTBEAT_FAILED",
+                  "color": "red",
+                  "index": 3
+                },
+                "5": {
+                  "text": "DISABLED",
+                  "color": "dark-red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "pageSize": 20,
+        "rowHeight": 0.85
+      }
+    },
+    {
+      "id": 3,
+      "type": "state-timeline",
+      "title": "Abnormal Server Status Timeline",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "5s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat(instance, ' / primary@', host) AS series,\n       max(val) AS status\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(replaceRegexpOne(instance, '_[0-9]+$', '') IN (${ServerType:singlequote}), $ServerType)\n  AND $__conditionalAll(instance IN (${Server:singlequote}), $Server)\n  AND instance IN (\n    SELECT DISTINCT instance\n    FROM `${Deployment}`.counters\n    WHERE metricName = 'MgmtdService.NodeStatus' AND val > 2 AND $__timeFilter(TIMESTAMP)\n  )\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Full history of nodes seen connecting, failed or disabled at least once during this range. An empty panel is expected when all reporting nodes were healthy.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "PRIMARY_MGMTD",
+                  "color": "blue",
+                  "index": 0
+                },
+                "2": {
+                  "text": "HEARTBEAT_CONNECTED",
+                  "color": "green",
+                  "index": 1
+                },
+                "3": {
+                  "text": "HEARTBEAT_CONNECTING",
+                  "color": "yellow",
+                  "index": 2
+                },
+                "4": {
+                  "text": "HEARTBEAT_FAILED",
+                  "color": "red",
+                  "index": 3
+                },
+                "5": {
+                  "text": "DISABLED",
+                  "color": "dark-red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "pageSize": 20,
+        "rowHeight": 0.85
+      }
+    },
+    {
+      "id": 4,
+      "type": "row",
+      "title": "Chain and Target Details",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 5,
+      "type": "state-timeline",
+      "title": "Abnormal Chains and Targets",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CH}"
+      },
+      "interval": "5s",
+      "maxDataPoints": 600,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CH}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(TIMESTAMP) AS time, concat('Chain ', instance, ' / Target ', tag) AS series,\n       argMax(val, TIMESTAMP) AS status\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.AbnormalChainStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(instance IN (${Chain:singlequote}), $Chain)\n  AND $__conditionalAll(tag IN (${Target:singlequote}), $Target)\nGROUP BY time, series\nORDER BY time, series"
+        }
+      ],
+      "description": "Latest reported target state in each interval. The primary reports all replicas while at least one target in the chain is outside SERVING after bootstrap. Gaps mean no abnormal-chain sample was received.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "INVALID",
+                  "color": "gray",
+                  "index": 0
+                },
+                "1": {
+                  "text": "SERVING",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "LASTSRV",
+                  "color": "orange",
+                  "index": 2
+                },
+                "4": {
+                  "text": "SYNCING",
+                  "color": "blue",
+                  "index": 3
+                },
+                "8": {
+                  "text": "WAITING",
+                  "color": "yellow",
+                  "index": 4
+                },
+                "16": {
+                  "text": "OFFLINE",
+                  "color": "red",
+                  "index": 5
+                }
+              }
+            }
+          ],
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "pageSize": 20,
+        "rowHeight": 0.85
+      }
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 41,
+  "tags": [
+    "3fs",
+    "mgmtd",
+    "status"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Datasource (ClickHouse)",
+        "multi": false,
+        "name": "DS_CH",
+        "options": [],
+        "query": "grafana-clickhouse-datasource",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "allowCustomValue": true,
+        "current": {},
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "definition": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Deployment",
+        "multi": false,
+        "name": "Deployment",
+        "options": [],
+        "query": "SELECT database FROM system.tables WHERE name IN ('counters', 'distributions') GROUP BY database HAVING countDistinct(name) = 2 ORDER BY database",
+        "refresh": 1,
+        "regex": "",
+        "regexApplyTo": "value",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "name": "ServerType",
+        "label": "Server type",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "query": "SELECT DISTINCT replaceRegexpOne(instance, '_[0-9]+$', '') AS server_type\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)",
+        "definition": "SELECT DISTINCT replaceRegexpOne(instance, '_[0-9]+$', '') AS server_type\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1,
+        "allowCustomValue": false
+      },
+      {
+        "name": "Server",
+        "label": "Server",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "query": "SELECT DISTINCT instance\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(replaceRegexpOne(instance, '_[0-9]+$', '') IN (${ServerType:singlequote}), $ServerType)",
+        "definition": "SELECT DISTINCT instance\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.NodeStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(replaceRegexpOne(instance, '_[0-9]+$', '') IN (${ServerType:singlequote}), $ServerType)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1,
+        "allowCustomValue": false
+      },
+      {
+        "name": "Chain",
+        "label": "Chain",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "query": "SELECT DISTINCT instance\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.AbnormalChainStatus' AND $__timeFilter(TIMESTAMP)",
+        "definition": "SELECT DISTINCT instance\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.AbnormalChainStatus' AND $__timeFilter(TIMESTAMP)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1,
+        "allowCustomValue": false
+      },
+      {
+        "name": "Target",
+        "label": "Target",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CH}"
+        },
+        "query": "SELECT DISTINCT tag\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.AbnormalChainStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(instance IN (${Chain:singlequote}), $Chain)",
+        "definition": "SELECT DISTINCT tag\nFROM `${Deployment}`.counters\nWHERE metricName = 'MgmtdService.AbnormalChainStatus' AND $__timeFilter(TIMESTAMP)\n  AND $__conditionalAll(instance IN (${Chain:singlequote}), $Chain)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1,
+        "allowCustomValue": false
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "3FS Mgmtd Status Details",
+  "uid": "3fs-mgmtd-status-details",
+  "version": 1
+}

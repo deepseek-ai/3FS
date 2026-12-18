@@ -1,0 +1,33 @@
+[package]
+name = "hf3fs-webui"
+version = "0.3.5"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hf3fs-webui"
+path = "src/main.rs"
+
+[dependencies]
+hf3fs-client = { path = "../hf3fs-client" }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+base64 = "0.22"
+ring = "0.17"
+url = "2"
+chrono = "0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+tokio-rusqlite = "0.5"
+futures = "0.3"
+minijinja = "2"
+toml = "0.8"
+tower-cookies = "0.11"
+tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "compression-zstd"] }
+reqwest = { version = "0.12", features = ["json"] }
+tikv-jemallocator = "0.6"
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"

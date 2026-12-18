@@ -1,0 +1,32 @@
+[project]
+name = "data-placement"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "highspy==1.14.0",
+    "loguru",
+    "numpy",
+    "pandas>=2.2,<3",
+    "plotly>=5.22",
+    "psutil",
+    "pulp==3.3.2",
+    "pyomo==6.8.0",
+]
+
+[dependency-groups]
+dev = [
+    "coverage~=7.4.4",
+    "pytest==8.2.1",
+    "pytest-cov==5.0.0",
+    "pytest-forked==1.6.0",
+    "pytest-timeout==2.3.1",
+    "pytest-xdist==3.6.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "src"
+module-root = ""

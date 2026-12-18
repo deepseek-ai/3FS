@@ -1,0 +1,29 @@
+[[common.log.categories]]
+categories = [ '.' ]
+handlers = [ 'normal' ]
+
+[[common.log.handlers]]
+async = true
+name = 'normal'
+start_level = 'NONE'
+writer_type = 'FILE'
+file_path = '{{ env.LOG_FILE }}'
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = {{ env.PORT }}
+
+[[server.base.groups]]
+[server.base.groups.listener]
+listen_port = 0
+
+[server.base.thread_pool]
+num_proc_threads = 8
+num_io_threads = 4
+num_bg_threads = 4
+
+[server.service]
+allow_heartbeat_from_unregistered = true
+lease_length = '600s'
+extend_lease_interval = '60s'
+suspicious_lease_interval = '120s'

@@ -1,0 +1,13 @@
+/* Backstop for the exports of libhf3fs_kvcache.so, which HF3FS_KVCACHE_API selects. Only the
+   facade namespace passes, so symbols that dependency headers force to default visibility
+   (folly, boost, std) stay local. "?" matches the spaces in "vtable for ..." and similar. */
+{
+  global:
+    extern "C++" {
+      hf3fs::kvcache::lib::*;
+      vtable?for?hf3fs::kvcache::lib::*;
+      typeinfo?for?hf3fs::kvcache::lib::*;
+      typeinfo?name?for?hf3fs::kvcache::lib::*;
+    };
+  local: *;
+};

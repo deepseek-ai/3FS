@@ -1,0 +1,16 @@
+[package]
+name = "crc32c_ffi"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+crc-fast = { version = "1.10", default-features = false, features = ["std"] }
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"

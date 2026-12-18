@@ -1,0 +1,101 @@
+enable_renameat2 = true
+enable_special_files = true
+enable_read_cache = {{ env.READCACHE }}
+enable_writeback_cache = {{ "true" if env.BLOB_WRITEBACK else "false" }}
+attr_timeout = 2
+entry_timeout = 2
+fsync_length_hint = true
+fdatasync_update_length = true
+remount_prefix = '/hf3fs-example/ci'
+relatime_threshold = '2s'
+
+[[common.log.categories]]
+categories = ['.']
+handlers = ['normal']
+
+[[common.log.handlers]]
+async = true
+name = 'normal'
+start_level = 'NONE'
+writer_type = 'FILE'
+file_path = '{{ env.LOG_FILE }}'
+
+{% if env.THREAD_CPU_BENCH %}
+[common.monitor]
+report_thread_cpu_usage = false
+
+[[common.monitor.reporters]]
+type = 'log'
+[common.monitor.reporters.log]
+ignore = '^(?!common\.thread\.cpu_usage$)'
+{% endif %}
+
+[mgmtd]
+mgmtd_server_addresses = ['RDMA://${ADDRESS}:${MGMTD_PORT}']
+
+[meta]
+dynamic_stripe = {{ env.DYNAMIC_STRIPE }}
+enable_exclusive_token = true
+
+[meta.atime_collector]
+enable = true
+check_interval = '100ms'
+flush_min_count = 1
+flush_max_delay = '1s'
+dedup_interval = '3s'
+
+[read_sessions]
+enable = true
+report_interval = '1s'
+min_open_age = '0s'
+
+[periodic_sync]
+enable = true
+interval = '500ms'
+limit = 16
+
+[storage]
+# All mounts use StorageClientBlobImpl, including the blob-directory mounts.
+# BlobDirectory routes its inline index through the underlying raw CR client;
+# data chunks use the blob client's CR/EC paths.
+implementation_type = 'Blob'
+fault_injection_ec_read = false
+direct_wirte_ec_threshould = 524288
+direct_write_ec = true
+shuffle_ec_chains = true
+
+[storage.retry]
+init_wait_time = '10s'
+max_wait_time = '30s'
+max_retry_time = '30min'
+max_failures_before_failover = 1
+
+[storage.buffer_allocator]
+large_buffer_cnt = 32
+large_buffer_size = '20MB'
+min_large_buffers = 0
+min_small_buffers = 0
+release_interval = '1s'
+small_buffer_cnt = 32
+small_buffer_size = '2MB'
+split_buffer = true
+
+[async_fuse_worker]
+threads_num = 16
+coroutines_num = 128
+
+[client.thread_pool]
+num_bg_threads = 8
+
+[blob_dir]
+# Start with the production policy; the full suite runs both first-read modes.
+revalidate_on_first_read = false
+estale_as_enoent = false
+enable = {{ "true" if env.BLOB_DIR else "false" }}
+{% if env.BLOB_NOOP_SETATTR %}
+noop_setattr = {{ env.BLOB_NOOP_SETATTR }}
+{% endif %}
+
+[io_bufs]
+write_buf_size = '{{ "1MB" if env.ENABLE_WRITE_BUFFER else "0MB" }}'
+max_buf_size = '1MB'

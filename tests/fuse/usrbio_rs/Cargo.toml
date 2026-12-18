@@ -1,0 +1,12 @@
+[package]
+name = "usrbio_test_rs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+usrbio = "0.1"
+
+# standalone: linking needs libhf3fs_api_shared.so from the cmake build,
+# so this crate is not part of the main cargo workspace and is built separately.
+[workspace]

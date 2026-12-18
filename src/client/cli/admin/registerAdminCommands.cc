@@ -1,0 +1,222 @@
+#include "registerAdminCommands.h"
+
+#include "AclProbe.h"
+#include "AdminUserCtrl.h"
+#include "BalancedAllocator.h"
+#include "Bench.h"
+#include "BenchmarkQueryLength.h"
+#include "BenchmarkRemove.h"
+#include "Chdir.h"
+#include "CheckEcMapping.h"
+#include "Checksum.h"
+#include "CrEcMapping.h"
+#include "Create.h"
+#include "CreateRange.h"
+#include "CreateTarget.h"
+#include "CreateTargets.h"
+#include "DecodeUserToken.h"
+#include "DisableTarget.h"
+#include "DropUserCache.h"
+#include "DumpChainTable.h"
+#include "DumpChains.h"
+#include "DumpChunkMeta.h"
+#include "DumpDirEntries.h"
+#include "DumpInodes.h"
+#include "EnableTarget.h"
+#include "FillZero.h"
+#include "GetConfig.h"
+#include "GetLastConfigUpdateRecord.h"
+#include "GetRealPath.h"
+#include "GetRoutingInfo.h"
+#include "HotUpdateConfig.h"
+#include "IOBench.h"
+#include "InitCluster.h"
+#include "List.h"
+#include "ListChainTables.h"
+#include "ListChains.h"
+#include "ListClients.h"
+#include "ListCrEcMapping.h"
+#include "ListEcResync.h"
+#include "ListNodes.h"
+#include "ListTargets.h"
+#include "ListUniversalTags.h"
+#include "LookupChain.h"
+#include "MarkEcResync.h"
+#include "MetaBench.h"
+#include "MigrateFiles.h"
+#include "Mkdir.h"
+#include "OfflineTarget.h"
+#include "OfflineTargets.h"
+#include "OpenRange.h"
+#include "ParseTargetMeta.h"
+#include "QueryChunk.h"
+#include "QueryChunks.h"
+#include "QueryTargets.h"
+#include "ReadFile.h"
+#include "RefreshRoutingInfo.h"
+#include "RegisterNode.h"
+#include "RemoteCall.h"
+#include "Remove.h"
+#include "RemoveBackupEcTargets.h"
+#include "RemoveChain.h"
+#include "RemoveChunks.h"
+#include "RemoveChunksByPrefix.h"
+#include "RemoveCrEcMapping.h"
+#include "RemoveOrphanChains.h"
+#include "RemoveOrphanTargets.h"
+#include "RemoveRange.h"
+#include "RemoveTarget.h"
+#include "Rename.h"
+#include "RenderConfig.h"
+#include "RotateAsPreferredOrder.h"
+#include "RotateLastSrv.h"
+#include "ScanTree.h"
+#include "SetConfig.h"
+#include "SetLayout.h"
+#include "SetNodeTags.h"
+#include "SetPermission.h"
+#include "SetPreferredTargetOrder.h"
+#include "SetUniversalTags.h"
+#include "ShutdownAllChains.h"
+#include "Stat.h"
+#include "Symlink.h"
+#include "Sync.h"
+#include "UnregisterNode.h"
+#include "UpdateChain.h"
+#include "UpdateCrEcMapping.h"
+#include "UploadChainTable.h"
+#include "UploadChains.h"
+#include "VerifyConfig.h"
+#include "WriteFile.h"
+#include "client/cli/admin/BalancedAllocator.h"
+#include "client/cli/admin/DumpBlobs.h"
+#include "client/cli/admin/DumpSession.h"
+#include "client/cli/admin/GcQueue.h"
+#include "client/cli/admin/GcStatus.h"
+#include "client/cli/admin/KvCacheBench.h"
+#include "client/cli/admin/KvCacheChainMap.h"
+#include "client/cli/admin/KvCacheDump.h"
+#include "client/cli/admin/KvCacheForceClean.h"
+#include "client/cli/admin/KvCacheGet.h"
+#include "client/cli/admin/KvCacheHotspot.h"
+#include "client/cli/admin/KvCacheList.h"
+#include "client/cli/admin/KvCacheScanTables.h"
+#include "client/cli/admin/KvCacheTable.h"
+#include "client/cli/admin/ListGc.h"
+#include "client/cli/admin/QueryBlob.h"
+#include "client/cli/admin/RecursiveChown.h"
+#include "client/cli/admin/SessionPad.h"
+#include "client/cli/admin/VerifyBlobs.h"
+#include "common/utils/Result.h"
+
+namespace hf3fs::client::cli {
+CoTryTask<void> registerAdminCommands(Dispatcher &dispatcher) {
+  CO_RETURN_ON_ERROR(co_await registerAclProbeHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerAdminUserCtrlHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerInitClusterHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerUploadChainTableHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListChainTablesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListChainsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpChainTableHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDecodeUserTokenHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListNodesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetNodeTagsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetUniversalTagsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListUniversalTagsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRefreshRoutingInfoHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListClientsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRegisterNodesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetConfigHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGetConfigHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGetRoutingInfoHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerStatHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSyncHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerCreateHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerCreateRangeHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveRangeHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerOpenRangeHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerChdirHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerMkdirHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSymlinkHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRenameHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGetRealPathHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerUploadChainsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpChainsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetLayoutHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerCreateTargetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerCreateTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerOfflineTargetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerOfflineTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveTargetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerEnableTargetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDisableTargetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerQueryTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerQueryChunkHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerQueryChunksHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerQueryBlobHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerParseTargetMetaHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerChecksumHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerIOBenchHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerReadFileHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerWriteFileHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerFillZeroHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerBenchHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerUnregisterNodesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRenderConfigHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerHotUpdateConfigHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGetLastConfigUpdateRecordHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetPermissionHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDropUserCacheHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRotateLastSrvHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRotateAsPreferredOrderHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpSessionHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSessionPadHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListGcHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGcQueueHandlers(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoteCallHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerShutdownAllChainsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerVerifyConfigHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerSetPreferredTargetOrderHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerScanTree(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerUpdateChainHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpChunkMetaHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpInodesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpDirEntriesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveChunksHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveChunksByPrefixHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRecursiveChownHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerBenchmarkRemoveHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerBenchmarkQueryLengthHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerMigrateFilesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerMetaBenchHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListEcResyncHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerCheckEcMappingHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerAddCrEcMappingHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerMarkEcResyncHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveChainHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerDumpBlobsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveCrEcMappingHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerListCrEcMappingHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerLookupChainHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveBackupEcTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveOrphanChainsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerRemoveOrphanTargetsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerVerifyBlobsHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerUpdateCrEcMappingHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerBalancedAllocatorHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerGcStatusHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheBenchHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheChainMapHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheDumpHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheGetHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheListHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheScanTablesHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheTableHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheForceCleanHandler(dispatcher));
+  CO_RETURN_ON_ERROR(co_await registerKvCacheHotspotHandler(dispatcher));
+  co_return Void{};
+}
+}  // namespace hf3fs::client::cli

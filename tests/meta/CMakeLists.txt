@@ -1,0 +1,1 @@
+target_add_test(test_meta meta fdb mgmtd meta_cache_directory_server)

@@ -1,0 +1,52 @@
+attr_timeout = 5.0
+entry_timeout = 5.0
+negative_timeout = 0.0
+max_threads = 16
+enable_parallel_dirops = true
+enable_fuse_poll = true
+read_hole_zerofill = true
+fdatasync_update_length = true
+rdma_buf_pool_size = 128
+periodic_sync.interval = '10s'
+mgmtd.mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']
+storage_io.read.enableChecksum = true
+
+[async_fuse_worker]
+threads_num = 8
+coroutines_num = 128
+
+[meta]
+dynamic_stripe = true
+enable_exclusive_token = true
+stat_version_cache_enable = true
+stat_version_cache_size = '128MB'
+atime_collector.enable = true
+
+[storage]
+implementation_type = 'Blob'
+chunk_checksum_type = 'CRC32C'
+max_inline_read_bytes = '16KB'
+create_net_client_for_updates = true
+retry.max_failures_before_failover = 1
+
+[storage.net_client]
+default_timeout = '30s'
+enable_rdma_control = true
+rdma_control.max_concurrent_transmission = 32
+io_worker.transport_pool.max_connections = 2
+
+[storage.traffic_control]
+merge_pending_read_batches = true
+
+[storage.traffic_control.read]
+batch_packing_mode = 'FillToLimit'
+max_batch_bytes = '2MB'
+max_batch_size = 1024
+max_concurrent_requests = 256
+max_concurrent_requests_per_server = 16
+
+[storage.traffic_control.write]
+max_batch_bytes = '2MB'
+max_batch_size = 4
+max_concurrent_requests = 256
+max_concurrent_requests_per_server = 8

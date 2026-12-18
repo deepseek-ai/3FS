@@ -1,0 +1,19 @@
+[Unit]
+Description=3FS trash_cleaner Service
+After=network-online.target fuse_main.service
+Wants=fuse_main.service
+
+[Service]
+Type=simple
+LimitNOFILE=1048576
+TimeoutStopSec=1m
+Restart=on-failure
+RestartSec=10s
+LogsDirectory=hf3fs/trash_cleaner
+Environment="TRASH_PATHS=/mnt/3fs/trash"
+Environment="TRASH_SCAN_INTERVAL=600"
+EnvironmentFile=-/opt/hf3fs/etc/trash_cleaner.env
+ExecStart=/opt/hf3fs/bin/trash_cleaner --paths $TRASH_PATHS --interval ${TRASH_SCAN_INTERVAL} --log /var/log/hf3fs/trash_cleaner
+
+[Install]
+WantedBy=multi-user.target

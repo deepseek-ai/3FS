@@ -1,0 +1,71 @@
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# pkgconfig files
+*.pc
+
+# cscope files
+cscope.*out
+
+# autoconf/automake files
+.dirstamp
+.libs
+aclocal.m4
+autom4te.cache
+config.guess
+config.log
+config.status
+config.sub
+Makefile
+config.h.in
+config_liberasurecode.h.in
+.deps
+config_liberasurecode.h
+stamp-h1
+*Makefile.in
+configure
+compile
+cscope.files
+install-sh
+libtool
+ltmain.sh
+
+# doxygen documentation
+^doc/.*\.doxytag
+^doc/html
+^doc/latex
+*doxygen.cfg
+
+# compile output
+INSTALL
+depcomp
+missing
+test/alg_sig_test
+test/libec_slap
+test/liberasurecode_rs_vand_test
+test/liberasurecode_test
+test/rs_galois_test
+test/test_xor_hd_code

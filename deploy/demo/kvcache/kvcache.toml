@@ -1,0 +1,27 @@
+[mgmtd]
+auto_refresh_interval = '1s'
+
+[storage.net_client]
+default_timeout = '30s'
+enable_rdma_control = true
+rdma_control.max_concurrent_transmission = 32
+io_worker.transport_pool.max_connections = 2
+
+[storage.traffic_control.read]
+max_batch_bytes = '2MB'
+max_batch_size = 1024
+max_concurrent_requests = 128
+max_concurrent_requests_per_server = 32
+
+[[kvcache.table_configs]]
+# Keep this table identical in admin_cli.toml, kvcache.toml and gc_worker_main.toml.
+name = 'bench_demo'
+chain_mapper = 'hash_v3'
+chains_per_tree = 4
+cr_chain_table_id = 1
+cr_chain_table_version = 1
+direct_write_ec_threshold = '64KB'
+# With one target per CR chain, probe the data alongside the metadata.
+read_update_all_replicas_access_ts = false
+read_cr_buffer_size = '4KB'
+enable_checksum_on_read = true

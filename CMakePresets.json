@@ -1,0 +1,115 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-18",
+        "CMAKE_CXX_COMPILER": "clang++-18",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "ON",
+        "HF3FS_BUILD_BENCHMARKS": "OFF",
+        "HF3FS_BUILD_TOOLS": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release",
+      "description": "Optimized release build without tests or benchmarks",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Development (RelWithDebInfo)",
+      "description": "Optimized build with debug symbols and tests enabled",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "AddressSanitizer",
+      "description": "RelWithDebInfo build with AddressSanitizer and tests enabled",
+      "inherits": "dev",
+      "cacheVariables": {
+        "HF3FS_SANITIZER": "ASAN"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "ThreadSanitizer",
+      "description": "RelWithDebInfo build with ThreadSanitizer and tests enabled",
+      "inherits": "dev",
+      "cacheVariables": {
+        "HF3FS_SANITIZER": "TSAN"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "displayName": "Build Release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "dev",
+      "displayName": "Build Development",
+      "configurePreset": "dev"
+    },
+    {
+      "name": "asan",
+      "displayName": "Build AddressSanitizer",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "tsan",
+      "displayName": "Build ThreadSanitizer",
+      "configurePreset": "tsan"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "dev",
+      "displayName": "Test Development",
+      "configurePreset": "dev",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "Test AddressSanitizer",
+      "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "ASAN_OPTIONS": "halt_on_error=true"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Test ThreadSanitizer",
+      "configurePreset": "tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "TSAN_OPTIONS": "suppressions=${sourceDir}/tsan_suppressions.txt ignore_noninstrumented_modules=1 halt_on_error=true die_after_fork=0"
+      }
+    }
+  ]
+}

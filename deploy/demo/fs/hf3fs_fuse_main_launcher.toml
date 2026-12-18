@@ -1,0 +1,5 @@
+cluster_id = 'demo_fs'
+mountpoint = '{{ env.PWD }}/mnt'
+token_file = 'token'
+allow_other = false
+mgmtd_client.mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']

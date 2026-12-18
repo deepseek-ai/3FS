@@ -1,0 +1,1 @@
+target_add_lib(meta_cache_directory_client meta_cache_directory_common fdb)

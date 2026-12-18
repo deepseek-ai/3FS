@@ -1,0 +1,1 @@
+target_add_test(test_meta_cache_directory meta_cache_directory_server meta_cache_directory_client)

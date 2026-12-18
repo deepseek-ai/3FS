@@ -1,0 +1,37 @@
+refresh_interval_secs = 3
+
+[auth]
+# Prefer HF3FS_WEBUI_API_TOKENS (comma-separated, read at startup) for API access without SSO.
+# api_tokens = []
+
+# [auth.sso]
+# enabled = true
+# issuer = "https://sso.example.com/oidc"
+# client_id = "your-client-id"
+# Prefer HF3FS_WEBUI_SSO_CLIENT_SECRET to keep the secret out of this file.
+# client_secret = ""
+# redirect_uri = "https://webui.example.com/callback"
+# scopes = ["openid", "profile", "email", "roles"]
+# allowed_users = []
+# required_roles = []
+# bearer_auth = false
+# bearer_required_scopes = []
+# bearer_audience = ""
+# session_ttl_secs = 43200
+# cookie_secure = true
+# post_logout_redirect_uri = ""
+
+[[clusters]]
+name = "demo"
+endpoints = ["http://192.0.2.1:8000"]
+# Generated server configs under configs/ default to http_auth_token = 'hf3fs-default-http-token'.
+# Replace that token on every production server and set the matching mgmtd token here.
+auth_token = "replace-with-mgmtd-http-auth-token"
+# secondary_auth_token = ""
+# meta_token = ""
+is_test = false
+chain_filter_prefix = ""
+target_filter_prefix = ""
+
+# [clusters.filter_nodes]
+# "10001" = "storage-node-1"

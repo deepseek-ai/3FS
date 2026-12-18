@@ -1,0 +1,21 @@
+# Example BlobKV maintenance service configuration.
+# Place cluster.toml beside this file (see ../lib/cluster.toml.example).
+
+cluster_config = "cluster.toml"
+client_name = "blobkv-maintenance"
+log = "INFO:stderr; stderr=stream:stream=stderr"
+
+[maintenance]
+tables = [] # Empty maintains all tables; set e.g. ["demo"] to restrict scope.
+threads = 8
+page_size = 256
+pages_per_chain = 8
+batch_timeout = "5min"
+reclaim = true
+compact_utilization_percent = 50
+
+[blob_kv]
+chunk_buf_total = "1GB"
+
+[net_client.thread_pool]
+num_proc_threads = 4

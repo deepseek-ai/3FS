@@ -1,0 +1,14 @@
+[package]
+name = "trash_cli"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = "0"
+nix = { version = "0", features = ["fs", "user", "dir", "ioctl"] }
+structopt = "0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0"

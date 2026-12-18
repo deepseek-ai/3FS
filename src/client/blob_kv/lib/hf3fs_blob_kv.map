@@ -1,0 +1,12 @@
+/* Export only the hf3fs::blob_kv::lib C++ facade.
+   "?" matches the spaces in "vtable for ..." and similar Itanium RTTI names. */
+{
+  global:
+    extern "C++" {
+      hf3fs::blob_kv::lib::*;
+      vtable?for?hf3fs::blob_kv::lib::*;
+      typeinfo?for?hf3fs::blob_kv::lib::*;
+      typeinfo?name?for?hf3fs::blob_kv::lib::*;
+    };
+  local: *;
+};

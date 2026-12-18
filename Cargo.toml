@@ -1,0 +1,18 @@
+[workspace]
+members = [ "src/client/hf3fs-client",
+  "src/client/hf3fs-webui",
+  "src/client/trash_cli",
+  "src/client/trash_cleaner",
+  "src/common/crc32c_ffi",
+  "src/storage/chunk_engine"
+]
+resolver = "2"
+
+[workspace.package]
+authors = ["dev <noreply@deepseek.com>"]
+edition = "2021"
+license = "MIT"
+
+[profile.release-cmake]
+inherits = "release"
+debug = true

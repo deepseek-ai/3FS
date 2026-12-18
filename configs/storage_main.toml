@@ -1,0 +1,1135 @@
+[common.log]
+enable_important_events = true
+
+[[common.log.categories]]
+categories = [ '.' ]
+handlers = [ 'normal', 'err', 'fatal', 'fatal_event' ]
+inherit = true
+level = 'INFO'
+propagate = 'NONE'
+
+[[common.log.categories]]
+categories = [ 'eventlog' ]
+handlers = [ 'event' ]
+inherit = false
+level = 'INFO'
+propagate = 'ERR'
+
+[[common.log.handlers]]
+async = true
+file_path = ''
+max_file_size = '10MB'
+max_files = 100
+name = 'normal'
+rotate = true
+rotate_on_open = false
+start_level = 'NONE'
+stream_type = 'STDERR'
+writer_type = 'FILE'
+
+[[common.log.handlers]]
+async = false
+file_path = ''
+max_file_size = '10MB'
+max_files = 100
+name = 'err'
+rotate = true
+rotate_on_open = false
+start_level = 'ERR'
+stream_type = 'STDERR'
+writer_type = 'FILE'
+
+[[common.log.handlers]]
+async = false
+file_path = ''
+max_file_size = '10MB'
+max_files = 100
+name = 'fatal'
+rotate = true
+rotate_on_open = false
+start_level = 'FATAL'
+stream_type = 'STDERR'
+writer_type = 'STREAM'
+
+[[common.log.handlers]]
+async = true
+file_path = ''
+max_file_size = '10MB'
+max_files = 100
+name = 'fatal_event'
+rotate = true
+rotate_on_open = false
+start_level = 'DFATAL'
+stream_type = 'STDERR'
+writer_type = 'FATAL_EVENT'
+
+[[common.log.handlers]]
+async = true
+file_path = ''
+max_file_size = '10MB'
+max_files = 100
+name = 'event'
+rotate = true
+rotate_on_open = false
+start_level = 'INFO'
+stream_type = 'STDERR'
+writer_type = 'EVENT'
+
+[common.memory]
+prof_active = false
+prof_prefix = ''
+
+[common.monitor]
+collect_period = '1s'
+num_collectors = 1
+report_thread_cpu_usage = false
+reporters = []
+
+[server]
+keep_transport_on_non_rdma_timeout = true
+speed_up_quit = true
+
+[server.aio_read_worker]
+enable_io_uring = false
+inflight_control_offset = 128
+ioengine = 'libaio'
+max_events = 512
+min_complete = 128
+num_threads = 32
+queue_size = 4096
+wait_all_inflight = false
+
+[server.allocate_worker]
+max_remain_groups = 8
+max_remain_ultra_groups = 4
+max_reserved_bytes = '1TB'
+max_reserved_ultra_bytes = '1TB'
+min_remain_groups = 4
+min_remain_ultra_groups = 0
+
+[server.base.independent_thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[server.base.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 32
+num_proc_threads = 32
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[[server.base.groups]]
+check_connections_interval = '1min'
+check_connections_types = [ 'RDMA' ]
+connection_expiration_time = '1day'
+network_type = 'RDMA'
+services = [ 'StorageSerde' ]
+use_independent_thread_pool = false
+
+[server.base.groups.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.base.groups.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.base.groups.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.base.groups.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.base.groups.listener]
+domain_socket_index = 1
+filter_list = []
+listen_port = 8000
+listen_queue_depth = 4096
+rdma_accept_timeout = '15s'
+rdma_listen_ethernet = true
+reuse_port = false
+
+[server.base.groups.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.base.groups.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[[server.base.groups]]
+check_connections_interval = '1min'
+check_connections_types = [ 'RDMA' ]
+connection_expiration_time = '1day'
+network_type = 'TCP'
+services = [ 'Core' ]
+use_independent_thread_pool = true
+
+[server.base.groups.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.base.groups.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.base.groups.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.base.groups.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.base.groups.listener]
+domain_socket_index = 1
+filter_list = []
+listen_port = 9000
+listen_queue_depth = 4096
+rdma_accept_timeout = '15s'
+rdma_listen_ethernet = true
+reuse_port = false
+
+[server.base.groups.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.base.groups.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[server.buffer_pool]
+big_rdmabuf_count = 64
+big_rdmabuf_size = '64MB'
+rdmabuf_count = 1024
+rdmabuf_size = '4MB'
+update_reserve_ratio = 0.125
+
+[server.check_worker]
+check_disk_writable_timeout = '1min'
+clean_up_expired_clients_interval = '1h'
+disk_low_space_threshold = 0.95999999999999996
+disk_reject_create_chunk_threshold = 0.97999999999999998
+enable_fragment_checksums_backfill = false
+heartbeat_interval = '1s'
+update_target_size_interval = '10s'
+
+[server.client]
+default_compress_payload_only = false
+default_compression_level = 0
+default_compression_threshold = '128KB'
+default_log_long_running_threshold = '0ns'
+default_report_metrics = false
+default_send_retry_times = 1
+default_timeout = '1s'
+enable_rdma_control = false
+force_use_tcp = false
+
+[server.client.connection_probe]
+enabled = true
+failure_threshold = 5
+interval = '5s'
+max_concurrency = 16
+timeout = '3s'
+
+[server.client.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.client.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.client.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.client.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.client.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.client.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[server.client.rdma_control]
+enable_node_shared = false
+max_concurrent_transmission = 64
+max_rdma_write_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_write_bandwidth_ratio = 0.0
+node_shared_directory = '/dev/shm'
+
+[server.client.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[server.client.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[server.coroutines_pool_default]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.coroutines_pool_default.uid_qos]
+enabled = false
+rules = []
+
+[server.coroutines_pool_read]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.coroutines_pool_read.uid_qos]
+enabled = false
+rules = []
+
+[server.coroutines_pool_sync]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.coroutines_pool_sync.uid_qos]
+enabled = false
+rules = []
+
+[server.coroutines_pool_update]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.coroutines_pool_update.uid_qos]
+enabled = false
+rules = []
+
+[server.dump_worker]
+dump_interval = '1day'
+dump_root_path = ''
+high_cpu_usage_threshold = 100
+
+[server.forward_client]
+default_compress_payload_only = false
+default_compression_level = 0
+default_compression_threshold = '128KB'
+default_log_long_running_threshold = '0ns'
+default_report_metrics = false
+default_send_retry_times = 1
+default_timeout = '1s'
+enable_rdma_control = false
+force_use_tcp = false
+
+[server.forward_client.connection_probe]
+enabled = true
+failure_threshold = 5
+interval = '5s'
+max_concurrency = 16
+timeout = '3s'
+
+[server.forward_client.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.forward_client.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.forward_client.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.forward_client.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.forward_client.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.forward_client.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[server.forward_client.rdma_control]
+enable_node_shared = false
+max_concurrent_transmission = 64
+max_rdma_write_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_write_bandwidth_ratio = 0.0
+node_shared_directory = '/dev/shm'
+
+[server.forward_client.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[server.forward_client.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[server.hot_chunk_cache]
+admission_read_count = 100
+admission_read_ratio = 0.0
+capacity = '4GB'
+cleanup_interval = '1s'
+enable = false
+max_chunk_size = '4MB'
+max_concurrent_populates = 64
+shards = 64
+
+[server.mgmtd]
+accept_incomplete_routing_info_during_mgmtd_bootstrapping = false
+auto_extend_client_session_interval = '10s'
+auto_heartbeat_interval = '10s'
+auto_refresh_backoff_max_interval = '0ns'
+auto_refresh_interval = '10s'
+close_transport_on_timeout = false
+disable_target_timeout = '30s'
+enable_auto_extend_client_session = false
+enable_auto_heartbeat = true
+enable_auto_refresh = true
+interval_jitter_ratio = 0.0
+longest_heartbeat_free_interval = '0ns'
+mgmtd_server_addresses = []
+routing_info_relay_timeout = '0ns'
+work_queue_size = 100
+
+[server.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[server.reliable_forwarding]
+enable_write_rdma_buffer_check = false
+max_inline_forward_bytes = '0'
+retry_first_wait = '100ms'
+retry_max_wait = '1s'
+retry_total_time = '1min'
+
+[server.reliable_update]
+clean_up_expired_clients = false
+expired_clients_timeout = '1h'
+
+[server.remote_storage_client]
+check_overlapping_read_buffers = true
+check_overlapping_write_buffers = false
+chunk_checksum_type = 'CRC32C'
+create_net_client_for_updates = false
+direct_single_transaction = true
+direct_wirte_ec_threshould = 8388608
+direct_write_ec = false
+direct_write_ec_optimistic = true
+dma_pool_alloc_timeout = '30min'
+ec_inline_read_size = 131072
+enable_batch_read_rdma_pull = false
+enable_write_rdma_buffer_check = false
+fault_injection_ec_read = false
+implementation_type = 'RPC'
+keep_transport_on_non_rdma_timeout = true
+max_inline_read_bytes = '0'
+max_inline_write_bytes = '0'
+max_read_io_bytes = '0'
+offload_checksum_computation = false
+read_fast_path = true
+read_fast_path_max_retry_time = '30s'
+remove_batch_size = 1
+shuffle_ec_chains = true
+shuffle_ec_chains_rotation = true
+verify_blob_checksum_on_reconstruct = true
+warmup_connections_on_startup = false
+
+[server.remote_storage_client.dma_pool]
+cap_bytes = '4GB'
+chunk_bytes = '128MB'
+coalesce_bytes = '256KB'
+decay_time = '30s'
+frag_headroom_pct = 5
+min_extent_bytes = '16KB'
+resident_empty_chunks = 1
+tick_interval = '1s'
+
+[server.remote_storage_client.net_client]
+default_compress_payload_only = false
+default_compression_level = 0
+default_compression_threshold = '128KB'
+default_log_long_running_threshold = '0ns'
+default_report_metrics = false
+default_send_retry_times = 1
+default_timeout = '1s'
+enable_rdma_control = false
+force_use_tcp = false
+
+[server.remote_storage_client.net_client.connection_probe]
+enabled = true
+failure_threshold = 5
+interval = '5s'
+max_concurrency = 16
+timeout = '3s'
+
+[server.remote_storage_client.net_client.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.remote_storage_client.net_client.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.remote_storage_client.net_client.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.remote_storage_client.net_client.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.remote_storage_client.net_client.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.remote_storage_client.net_client.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[server.remote_storage_client.net_client.rdma_control]
+enable_node_shared = false
+max_concurrent_transmission = 64
+max_rdma_write_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_write_bandwidth_ratio = 0.0
+node_shared_directory = '/dev/shm'
+
+[server.remote_storage_client.net_client.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[server.remote_storage_client.net_client.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[server.remote_storage_client.net_client_for_updates]
+default_compress_payload_only = false
+default_compression_level = 0
+default_compression_threshold = '128KB'
+default_log_long_running_threshold = '0ns'
+default_report_metrics = false
+default_send_retry_times = 1
+default_timeout = '1s'
+enable_rdma_control = false
+force_use_tcp = false
+
+[server.remote_storage_client.net_client_for_updates.connection_probe]
+enabled = true
+failure_threshold = 5
+interval = '5s'
+max_concurrency = 16
+timeout = '3s'
+
+[server.remote_storage_client.net_client_for_updates.io_worker]
+log_debug_info = false
+num_event_loop = 1
+rdma_connect_timeout = '5s'
+rdma_poll_interval = '50ms'
+read_write_rdma_in_event_thread = false
+read_write_tcp_in_event_thread = false
+tcp_connect_timeout = '1s'
+wait_to_retry_send = '100ms'
+
+[server.remote_storage_client.net_client_for_updates.io_worker.connect_concurrency_limiter]
+max_concurrency = 4
+
+[server.remote_storage_client.net_client_for_updates.io_worker.ibsocket]
+buf_ack_batch = 8
+buf_signal_batch = 8
+buf_size = 16384
+cq_notification_stall_polls = 3
+cq_vector_strategy = 'INHERIT'
+drain_timeout = '5s'
+drop_connections = 0
+event_ack_batch = 128
+ibconnect_max_queue_time = '3s'
+max_accepted_connections = 0
+max_concurrent_accepts = 64
+max_rd_atomic = 16
+max_rdma_wr = 128
+max_rdma_wr_per_post = 32
+max_sge = 16
+min_rnr_timer = 1
+path_failover_cooldown = '5s'
+query_cache_ttl = '30s'
+record_bytes_per_peer = false
+record_latency_per_peer = false
+record_rdma_latency = true
+retry_cnt = 7
+rnr_retry = 0
+send_buf_cnt = 32
+sl = 0
+start_psn = 0
+timeout = 14
+
+[server.remote_storage_client.net_client_for_updates.io_worker.transport_pool]
+connect_retry_max_time = '1min'
+connect_retry_max_wait = '30s'
+failover_cooldown = '5s'
+failover_slice = '1s'
+max_connections = 1
+prefill_connections = true
+
+[server.remote_storage_client.net_client_for_updates.processor]
+enable_coroutines_pool = true
+http_access_level = 'ro'
+http_auth_token = 'hf3fs-default-http-token'
+max_coroutines_num = 256
+max_processing_requests_num = 4096
+reject_expired_requests = true
+response_compression_level = 1
+response_compression_threshold = '128KB'
+unpack_msg_in_current_thread = false
+
+[server.remote_storage_client.net_client_for_updates.processor.access_control]
+enable = false
+file = ''
+ip_mode = 'TCP'
+reload_interval = '5s'
+
+[server.remote_storage_client.net_client_for_updates.rdma_control]
+enable_node_shared = false
+max_concurrent_transmission = 64
+max_rdma_write_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_write_bandwidth_ratio = 0.0
+node_shared_directory = '/dev/shm'
+
+[server.remote_storage_client.net_client_for_updates.rdma_pull]
+buffer_count = 64
+buffer_size = '4MB'
+max_transfer_size = '2GB'
+post_timeout = '30s'
+reclaim_timeout = '100ms'
+reverse_rpc_timeout = '30s'
+segment_size = '4MB'
+
+[server.remote_storage_client.net_client_for_updates.thread_pool]
+bg_thread_pool_stratetry = 'SHARED_QUEUE'
+collect_stats = false
+enable_work_stealing = false
+io_thread_pool_stratetry = 'SHARED_QUEUE'
+num_bg_threads = 2
+num_connect_threads = 2
+num_io_threads = 2
+num_proc_threads = 2
+proc_thread_pool_stratetry = 'SHARED_QUEUE'
+
+[server.remote_storage_client.retry]
+connect_timeout_multiplier = 1
+cooldown_secs_after_failure = 10
+init_wait_time = '10s'
+max_failures_before_failover = 3
+max_retry_time = '1min'
+max_wait_time = '30s'
+retry_permanent_error = false
+
+[server.remote_storage_client.traffic_control]
+merge_pending_read_batches = false
+reallocate_channel = false
+
+[server.remote_storage_client.traffic_control.copy]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.remote_storage_client.traffic_control.query]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.remote_storage_client.traffic_control.read]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.remote_storage_client.traffic_control.remove]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.remote_storage_client.traffic_control.truncate]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.remote_storage_client.traffic_control.write]
+batch_packing_mode = 'Balanced'
+max_batch_bytes = '64MB'
+max_batch_size = 128
+max_concurrent_batches_per_call = 0
+max_concurrent_requests = 32
+max_concurrent_requests_per_server = 8
+max_concurrent_user_calls = 0
+max_dispatch_slice_size = 0
+process_batches_in_parallel = true
+random_shuffle_requests = true
+
+[server.storage]
+batch_read_ignore_chain_version = false
+batch_read_job_split_size = 1024
+batch_read_prepare_batch_size = 4096
+check_fragment_checksums = true
+follow_peer_chain_routing = true
+max_concurrent_rdma_reads = 256
+max_concurrent_rdma_writes = 256
+max_num_results_per_query = 100
+max_rdma_read_bandwidth_burst_seconds = 0.10000000000000001
+max_rdma_read_bandwidth_ratio = 0.0
+post_buffer_per_bytes = '64KB'
+rdma_transmission_req_timeout = '0ns'
+rdma_write_post_timeout = '0ns'
+read_only = false
+reject_non_blob_client = false
+skip_deduplication = false
+sync_start_compression_level = 1
+sync_start_max_concurrency = 16
+verify_all_fragments = false
+wait_for_public_state_in_enable_target = false
+write_max_concurrency = 4096
+
+[server.storage.admin_auth]
+enabled = false
+max_concurrency = 16
+timeout = '5s'
+
+[server.storage.event_trace_log]
+dump_interval = '1h'
+enabled = false
+max_num_writers = 1
+max_row_group_length = 100000
+trace_file_dir = '.'
+
+[server.storage.user_qos]
+burst_seconds = 0.5
+disk_rules = []
+high_priority_uids = []
+low_fair_queue_depth = 0
+low_fair_queue_max_pending_per_uid = 64
+low_guaranteed_bytes_per_disk = '0'
+low_guaranteed_iops_per_disk = 10
+low_max_wait_time = '500ms'
+max_debt_seconds = 3.0
+max_user_bandwidth_ratio = 0.0
+medium_guaranteed_bytes_per_disk = '0'
+medium_guaranteed_iops_per_disk = 10
+medium_max_wait_time = '500ms'
+medium_priority_uids = []
+
+[server.storage.write_worker]
+batch_commit_delay_time = '0ns'
+commit_threads_per_disk = 2
+num_threads = 32
+queue_size = 4096
+write_db_max_batch_size = 64
+
+[server.sync_meta_kv_worker]
+flush_chunk_engine_interval = '3s'
+
+[server.sync_worker]
+batch_size = 16
+enable_paged_sync = false
+enable_rdma_pull = false
+full_sync_chains = []
+full_sync_level = 'NONE'
+metadata_page_size = 1048576
+num_channels = 1024
+sync_start_timeout = '10s'
+
+[server.sync_worker.batch_concurrency_limiter]
+max_concurrency = 64
+
+[server.sync_worker.metadata_concurrency_limiter]
+max_concurrency = 16
+
+[server.sync_worker.pool]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.sync_worker.pool.uid_qos]
+enabled = false
+rules = []
+
+[server.targets]
+allow_disk_without_uuid = false
+block_cache_size = '0'
+meta_cache_max_size = '400MB'
+meta_rocksdb_path = ''
+space_info_cache_timeout = '5s'
+target_num_per_path = 0
+target_paths = []
+use_direct_io_for_wal = false
+use_direct_reads = false
+
+[server.targets.storage_target]
+enable_append_optimization = false
+exact_chunk_size = false
+point_query_strategy = 'NONE'
+use_64kib_extents = false
+use_buffer_io_for_read = false
+use_buffer_io_for_write = false
+
+[server.targets.storage_target.kv_store]
+rocksdb_stats_level = 'kExceptTimers'
+rocksdb_threads_num = 8
+sync_when_write = true
+
+[server.top_chunks]
+cms_depth = 4
+cms_width = 65536
+interval = '1min'
+k = 10
+sample = 0.25
+threshold = 10000
+
+[server.verify_worker]
+enable_fatal_log = true
+enable_resync = false
+enable_verify = false
+forward_batch_size = 16
+get_chunk_ids_timeout = '30s'
+ignore_etag_mismatches = false
+num_channels = 1024
+offline_corrupted_target = false
+resync_batch_size = 64
+retry_first_wait = '100ms'
+retry_max_wait = '30s'
+retry_total_time = '1min'
+verify_batch_size = 8
+verify_syncing_chain = false
+verify_task_interval = '1day'
+
+[server.verify_worker.forward_concurrency_limiter]
+max_concurrency = 64
+
+[server.verify_worker.resync_concurrency_limiter]
+max_concurrency = 64
+
+[server.verify_worker.resync_pool]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.verify_worker.resync_pool.uid_qos]
+enabled = false
+rules = []
+
+[server.verify_worker.verify_concurrency_limiter]
+max_concurrency = 8
+
+[server.verify_worker.verify_pool]
+coroutines_num = 64
+queue_size = 1024
+threads_num = 8
+
+[server.verify_worker.verify_pool.uid_qos]
+enabled = false
+rules = []

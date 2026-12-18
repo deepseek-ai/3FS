@@ -1,0 +1,31 @@
+[server]
+num_gc_storage_clients = 1
+mgmtd_client.mgmtd_server_addresses = ['RDMA://192.0.2.1:8000']
+fdb.clusterFile = 'fdb.cluster'
+kv_engine.fdb.clusterFile = 'fdb.cluster'
+
+[[server.base.groups]]
+listener.listen_port = 8001
+
+[[server.base.groups]]
+network_type = 'LOCAL'
+listener.listen_port = 9001
+
+[server.meta]
+authenticate = true
+dynamic_stripe = true
+dynamic_stripe_initial_file_size = '2MB'
+dynamic_stripe_growth = 2
+otrunc_completion_hint = true
+lazy_eof = true
+atime.enable = true
+
+# This demo runs without a meta cache directory.
+[server.meta.meta_cache]
+enable_read = false
+capacity_bytes = '128MB'
+list_capacity_bytes = '64MB'
+
+[server.storage_client]
+implementation_type = 'Blob'
+chunk_checksum_type = 'CRC32C'
