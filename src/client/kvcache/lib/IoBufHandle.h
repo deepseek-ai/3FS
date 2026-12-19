@@ -7,6 +7,8 @@
 namespace hf3fs::kvcache::lib {
 
 struct IoBufHandle {
+  // Destroy the MR before releasing the optional backing mapping.
+  std::shared_ptr<void> backing;
   net::RDMABuf rdmaBuf;
   int numa_node;
 
@@ -33,7 +35,9 @@ inline Result<std::shared_ptr<IoBufHandle>> registerIoBuf(uint8_t *buf, uint64_t
 /// Slice a sub-region from a registered IO buffer (zero-cost, shared_ptr + pointer arithmetic).
 /// Inherits the parent handle's numa_node.
 inline std::shared_ptr<IoBufHandle> sliceIoBuf(const IoBufHandle &buf, uint64_t offset, uint64_t length) {
-  return std::make_shared<IoBufHandle>(buf.rdmaBuf.subrange(offset, length), buf.numa_node);
+  auto slice = std::make_shared<IoBufHandle>(buf.rdmaBuf.subrange(offset, length), buf.numa_node);
+  slice->backing = buf.backing;
+  return slice;
 }
 
 }  // namespace hf3fs::kvcache::lib

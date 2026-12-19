@@ -1,6 +1,7 @@
 #include "client/kvcache/lib/KvCacheLib.h"
 
 #include <algorithm>
+#include "common/net/ib/LocalShm.h"
 #include <folly/ScopeGuard.h>
 #include <folly/executors/GlobalExecutor.h>
 #include <folly/executors/thread_factory/InitThreadFactory.h>
@@ -1035,4 +1036,50 @@ void init() {
   folly::init(nullptr, nullptr, folly::InitOptions().removeFlags(false).useGFlags(false).fatalSignals(0));
 }
 
-}  // namespace hf3fs::kvcache::lib
+HF3FS_KVCACHE_API std::shared_ptr<IoBufHandle> allocateLocal(KvCacheLibClient &client, size_t size, uint8_t **out) {
+  using namespace hf3fs::localshm;
+  auto path = std::getenv("HF3FS_LOCAL_SHM_FILE");
+  if (!out) return {};
+  *out = nullptr;
+  if (!path || *path != '/' || !size || size > maxBytes) return {};
+  std::string target(path);
+  struct stat dir{};
+  if (lstat(target.substr(0, target.rfind('/')).c_str(), &dir) || !S_ISDIR(dir.st_mode) ||
+      dir.st_uid != geteuid() || (dir.st_mode & 077)) return {};
+  struct Owned {
+    Map mapping;
+    std::string published;
+
+    ~Owned() {
+      if (published.empty()) return;
+      auto h = mapping.header();
+      std::fprintf(stderr, "LOCAL_SHM GET=%lu PUT=%lu\n", h->getBytes.load(), h->putBytes.load());
+      struct stat st{};
+      if (!lstat(published.c_str(), &st) && st.st_dev == mapping.dev && st.st_ino == mapping.ino)
+        unlink(published.c_str());
+    }
+  };
+  auto owned = std::make_shared<Owned>();
+  std::string tmp = std::string(path) + ".XXXXXX";
+  int fd = mkostemp(tmp.data(), O_CLOEXEC);
+  if (fd < 0) return {};
+  SCOPE_EXIT { close(fd); unlink(tmp.c_str()); };
+  struct stat st{};
+  if (posix_fallocate(fd, 0, headerBytes + size) || fstat(fd, &st) || !owned->mapping.map(fd, st)) return {};
+  auto data = owned->mapping.data();
+  auto handle = client.register_io_buf(data, size, 0);
+  if (!handle) return {};
+  auto desc = handle->rdmaBuf.toRemoteBuf();
+  for (int dev = 0; dev < static_cast<int>(net::IBDevice::kMaxDeviceCnt); ++dev) {
+    if (auto key = desc.getRkey(dev)) {
+      new (owned->mapping.ptr) Header{signature, desc.addr(), size, *key, dev};
+      if (link(tmp.c_str(), path)) return {};
+      owned->published.swap(target);
+      *out = data;
+      handle->backing = std::move(owned);
+      return handle;
+    }
+  }
+  return {};
+}
+} // namespace hf3fs::kvcache::lib
