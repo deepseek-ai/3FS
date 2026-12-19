@@ -286,6 +286,11 @@ CoTryTask<ResyncAction> ResyncCoordinator::checkEcChainState(EcWorkerChainData &
       auto activeChains = co_await utils_.listActiveResync();
       CO_RETURN_AND_LOG_ON_ERROR(activeChains);
       int resyncing = 1;
+      if (!ctx.targetInfo.diskIndex) {
+        co_return makeError(
+            MgmtdClientCode::kRoutingInfoNotReady,
+            fmt::format("Target {} on chain {} missing diskIndex in routing info", ctx.ecTargetId, chainId_));
+      }
       brokenDisks.insert(std::make_pair(*ctx.targetInfo.nodeId, *ctx.targetInfo.diskIndex));
       for (const auto activeChainId : activeChains.value()) {
         auto chainInfoRes = ctx.routingInfo->getChain(activeChainId);
@@ -703,7 +708,7 @@ CoTryTask<ResyncAction> ResyncCoordinator::enableRecoveryTarget(EcWorkerChainDat
   XLOGF(CRITICAL, "STATE RECONSTRUCTED {}", chainId_);
   auto ssdTargetInfo =
       faultInjection(CheckPoint::GetRecoveryTargetInfo, ctx.routingInfo->getTarget(data.backupTargetId));
-  if (!ssdTargetInfo || ssdTargetInfo->targetId != data.backupTargetId) {
+  if (!ssdTargetInfo || ssdTargetInfo->targetId != data.backupTargetId || !ssdTargetInfo->nodeId) {
     data.state = ChainResyncState::NEED_RESYNC;
     XLOGF(CRITICAL, "RECONSTRUCTED ssd target {} info not found {}", data.backupTargetId, chainId_);
     CO_RETURN_ON_ERROR(co_await persistData(data));
