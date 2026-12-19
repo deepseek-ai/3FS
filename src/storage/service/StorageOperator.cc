@@ -1,6 +1,7 @@
 #include "storage/service/StorageOperator.h"
 
 #include <algorithm>
+#include "common/net/ib/LocalShm.h"
 #include <boost/range/adaptor/reversed.hpp>
 #include <fmt/format.h>
 #include <folly/Likely.h>
@@ -746,7 +747,8 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(const BatchReadReq &req, serd
     for (AioReadJobIterator it(&batch); it; it++) {
       auto &job = *it;
       if (!job.state().preparedResult.hasError() && (job.readIO().useRDMAPull() || job.readIO().rdmabuf.valid())) {
-        rdmaWriteBytes += job.state().dataLength;
+        if (job.readIO().useRDMAPull() || !localshm::find(job.readIO().rdmabuf, job.state().dataLength))
+          rdmaWriteBytes += job.state().dataLength;
       }
     }
     if (rdmaWriteBytes != 0) {
@@ -1464,6 +1466,7 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     std::shared_ptr<StorageEventTrace> trace;
     IOResult updateResult;
     net::RDMABuf rdmaBuf;  // pre-allocated; moved into doUpdate
+    bool localReady{};
     bool needsRdmaRead{};  // true when data must be fetched via RDMA from the client
   };
 
@@ -1532,6 +1535,10 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     size_t rdmaBatchSize = 0;
     for (auto &ctx : opCtxs) {
       if (!ctx.needsRdmaRead) {
+        continue;
+      }
+      if (localshm::copy(ctx.payload->rdmabuf, ctx.rdmaBuf, ctx.payload->length, false)) {
+        ctx.localReady = true;
         continue;
       }
       // Use the span overload to borrow ctx.rdmaBuf without consuming it;
@@ -1715,7 +1722,7 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
                                tr,
                                std::move(ctx.rdmaBuf),
                                sourceChunks,
-                               rdmaDataReady && ctx.needsRdmaRead));
+                               ctx.localReady || (rdmaDataReady && ctx.needsRdmaRead)));
     }
     auto results = co_await folly::coro::collectAllRange(std::move(tasks));
     for (size_t i = 0; i < numOps; ++i) {
@@ -2082,7 +2089,8 @@ CoTask<IOResult> StorageOperator::doUpdate(ServiceRequestContext &requestCtx,
       }
       updateIO.checksum = *result;
       job.updateIO().checksum = *result;
-    } else if (!rdmaDataReady && !BITFLAGS_CONTAIN(featureFlags, FeatureFlags::BYPASS_RDMAXMIT)) {
+    } else if (!rdmaDataReady && !BITFLAGS_CONTAIN(featureFlags, FeatureFlags::BYPASS_RDMAXMIT) &&
+               !localshm::copy(updateIO.rdmabuf, rdmaBuf, updateIO.length, false)) {
       // rdmaDataReady means the data was already fetched via a batched RDMA read before doUpdate.
       auto readBatch = ibSocket->rdmaReadBatch();
       auto batchAddResult = readBatch.add(updateIO.rdmabuf, std::move(rdmaBuf));
