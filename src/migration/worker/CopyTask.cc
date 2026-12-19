@@ -90,10 +90,12 @@ CoTryTask<Void> CopyTask::copy(FileInSync fileInSync) {
                        : storage::ChunkMeta{.updateVer = storage::ChunkVer{0}, .length = srcChunkSize};
 
     auto stepSize = std::min(srcChunkSize - srcChunkOff, dstChunkSize - dstChunkOff);
-    auto copySize = std::min(stepSize, srcChunkMeta.length - srcChunkOff);
+    auto copySize = srcChunkOff < srcChunkMeta.length ? std::min(stepSize, srcChunkMeta.length - srcChunkOff) : 0u;
     bool lastChunk = fileOffset + stepSize >= file.length;
 
-    sourceChunks.push_back(storage::SourceChunk{srcChainId, srcChunkId, srcChunkMeta.updateVer, srcChunkOff, copySize});
+    if (copySize > 0) {
+      sourceChunks.push_back(storage::SourceChunk{srcChainId, srcChunkId, srcChunkMeta.updateVer, srcChunkOff, copySize});
+    }
 
     if (srcChunkOff + stepSize == srcChunkSize || lastChunk) {
       srcChunkOff = 0;
@@ -107,9 +109,11 @@ CoTryTask<Void> CopyTask::copy(FileInSync fileInSync) {
       auto dstChunkId = file.getChunkId(inode.id, fileOffset, meta::LayoutType::SECONDARY);
       CO_RETURN_AND_LOG_ON_ERROR(dstChainId);
       CO_RETURN_AND_LOG_ON_ERROR(dstChunkId);
-      copyIOs.push_back(
-          storageClient_.createCopyIO(*dstChainId, storage::ChunkId(dstChunkId->pack()), dstChunkSize, sourceChunks));
-      sourceChunks.clear();
+      if (!sourceChunks.empty()) {
+        copyIOs.push_back(
+            storageClient_.createCopyIO(*dstChainId, storage::ChunkId(dstChunkId->pack()), dstChunkSize, sourceChunks));
+        sourceChunks.clear();
+      }
       dstChunkOff = 0;
     } else {
       dstChunkOff += stepSize;
