@@ -65,13 +65,6 @@ struct Op : core::ServiceOperationWithMetric<"MgmtdService", "UpdateChains", "bg
       ri.applyChainTargetChanges(*this, changedChains);
     });
 
-    // Sync hot data for all targets in changed chains.
-    for (const auto &chain : changedChains) {
-      for (const auto &cti : chain.targets) {
-        state.hotData_.getOrCreateTarget(cti.targetId).setSteadyTs(steadyNow);
-      }
-    }
-
     co_return steadyNow;
   }
 };
