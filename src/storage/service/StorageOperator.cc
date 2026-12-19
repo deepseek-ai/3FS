@@ -1069,7 +1069,7 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(const BatchReadReq &req, serd
       waitPostRecordGuard.reportWithCode(postResult.error().code());
       waitAioAndPostRecordGuard.reportWithCode(postResult.error().code());
       for (AioReadJobIterator it(&batch); it; it++) {
-        it->result().lengthInfo = makeError(std::move(postResult.error()));
+        it->result().lengthInfo = makeError(postResult.error());
       }
     } else {
       rdmaWriteBytesRecorder.addSample(writeBytes);
