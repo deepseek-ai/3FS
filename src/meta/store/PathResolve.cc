@@ -326,19 +326,24 @@ CoTryTask<ResolveResult> PathResolveOp::pathComponent(const std::variant<InodeId
     DirEntry dirEntry = DirEntry::newDirectory(parentId, ".", parentId, getDirectoryAcl(*result));
     co_return ResolveResult(*result, dirEntry);
   } else if (name.filename_is_dot_dot()) {
+    std::optional<Inode> loaded;
+    Inode *parentInode = nullptr;
     if (std::holds_alternative<Inode>(*result)) {
-      auto &parent = std::get<Inode>(*result);
-      auto ppId = parent.asDirectory().parent;
-      auto parentAcl = parent.acl;
-      co_return ResolveResult(std::move(parent), DirEntry::newDirectory(parentId, "..", ppId, parentAcl));
+      parentInode = &std::get<Inode>(*result);
     } else {
       auto loadInodeResult = (co_await Inode::snapshotLoad(txn_, getInodeId(*result))).then(checkMetaFound<Inode>);
       CO_RETURN_ON_ERROR(loadInodeResult);
-      auto &parent = *loadInodeResult;
-      auto ppId = parent.asDirectory().parent;
-      auto parentAcl = parent.acl;
-      co_return ResolveResult(std::move(parent), DirEntry::newDirectory(parentId, "..", ppId, parentAcl));
+      loaded = std::move(*loadInodeResult);
+      parentInode = &*loaded;
     }
+    auto ppId = parentInode->asDirectory().parent;
+    auto ppAcl = parentInode->acl;
+    if (ppId != parentInode->id) {
+      auto loadPpResult = co_await loadParentAcl(txn_, aclCache_, user_, ppId, aclCacheTime_);
+      CO_RETURN_ON_ERROR(loadPpResult);
+      ppAcl = getDirectoryAcl(*loadPpResult);
+    }
+    co_return ResolveResult(std::move(*parentInode), DirEntry::newDirectory(parentId, "..", ppId, ppAcl));
   } else {
     auto loadEntryResult = co_await DirEntry::snapshotLoad(txn_, parentId, name.native());
     CO_RETURN_ON_ERROR(loadEntryResult);
