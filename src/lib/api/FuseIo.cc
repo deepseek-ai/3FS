@@ -244,9 +244,6 @@ int iovcreateByFd(struct hf3fs_iov *iov,
   iov->base = buf;
   iov->iovh = shm.release();
   memcpy(iov->id, id.data, sizeof(iov->id));
-  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
-    return -EINVAL;
-  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -460,9 +457,6 @@ int hf3fs_iovcreate_general(struct hf3fs_iov *iov,
   iov->iovh = shm;
   memcpy(iov->id, shm->id.data, sizeof(iov->id));
 
-  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
-    return -EINVAL;
-  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -543,6 +537,12 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
                   int numa) {
   tryInitHf3fs();
 
+  // checked before the shm is mapped, so that nothing has to be undone
+  if (strlen(hf3fs_mount_point) >= sizeof(hf3fs_iov::mount_point)) {
+    XLOGF(ERR, "mount point too long '{}'", hf3fs_mount_point);
+    return -EINVAL;
+  }
+
   hf3fs::Uuid uuid;
   memcpy(uuid.data, id, sizeof(uuid.data));
 
@@ -583,9 +583,6 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
   iov->iovh = shm;
   memcpy(iov->id, shm->id.data, sizeof(iov->id));
 
-  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
-    return -EINVAL;
-  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -640,9 +637,6 @@ int hf3fs_iovwrap(struct hf3fs_iov *iov,
   iov->base = (uint8_t *)buf;
   memcpy(iov->id, id, sizeof(iov->id));
 
-  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
-    return -EINVAL;
-  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
