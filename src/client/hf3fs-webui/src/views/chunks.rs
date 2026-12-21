@@ -993,15 +993,33 @@ function checkChunk(btn, ep, at, chainId, chainVer, chunkId, length, resId) {{
   fetch(url).then(function(r){{return r.json();}}).then(function(d){{
     btn.disabled = false;
     if (d.ok) {{
-      res.innerHTML = '<span style="color:#15803d;font-weight:600">&#x2713; OK</span>'
-        + ' <span style="color:#64748b">' + length + ' bytes, ' + d.checksumType + ':' + d.checksumValue + '</span>';
+      res.textContent = '';
+      var okSpan = document.createElement('span');
+      okSpan.style.cssText = 'color:#15803d;font-weight:600';
+      okSpan.textContent = '\u2713 OK';
+      var detail = document.createElement('span');
+      detail.style.color = '#64748b';
+      detail.textContent = ' ' + length + ' bytes, ' + d.checksumType + ':' + d.checksumValue;
+      res.appendChild(okSpan);
+      res.appendChild(detail);
     }} else {{
-      res.innerHTML = '<span style="color:#dc2626;font-weight:600">&#x2717; FAIL</span>'
-        + ' <span style="color:#dc2626;font-size:11px">' + (d.error||'unknown error') + '</span>';
+      res.textContent = '';
+      var failSpan = document.createElement('span');
+      failSpan.style.cssText = 'color:#dc2626;font-weight:600';
+      failSpan.textContent = '\u2717 FAIL';
+      var errSpan = document.createElement('span');
+      errSpan.style.cssText = 'color:#dc2626;font-size:11px';
+      errSpan.textContent = ' ' + (d.error || 'unknown error');
+      res.appendChild(failSpan);
+      res.appendChild(errSpan);
     }}
   }}).catch(function(e){{
     btn.disabled = false;
-    res.innerHTML = '<span style="color:#dc2626">Error: ' + e + '</span>';
+    res.textContent = '';
+    var errSpan = document.createElement('span');
+    errSpan.style.color = '#dc2626';
+    errSpan.textContent = 'Error: ' + e;
+    res.appendChild(errSpan);
   }});
 }}
 </script>"#,

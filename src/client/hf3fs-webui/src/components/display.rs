@@ -13,6 +13,8 @@ pub fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('\\', "&#92;")
 }
 
 /// Percent-encode a string for use in a URL query parameter value.
