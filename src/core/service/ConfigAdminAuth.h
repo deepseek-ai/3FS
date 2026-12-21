@@ -17,6 +17,7 @@ class CallContext;
 namespace hf3fs::core {
 
 struct HotUpdateConfigReq;
+struct ShutdownReq;
 
 class ConfigAdminAuth {
  public:
@@ -27,6 +28,7 @@ class ConfigAdminAuth {
       : validate_(std::move(validate)) {}
 
   CoTryTask<void> authorize(const HotUpdateConfigReq &req, serde::CallContext &ctx);
+  CoTryTask<void> authorize(const ShutdownReq &req, serde::CallContext &ctx);
 
  private:
   Validator validate_;

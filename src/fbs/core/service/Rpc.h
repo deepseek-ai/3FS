@@ -54,6 +54,7 @@ struct GetLastConfigUpdateRecordRsp : public serde::SerdeHelper<GetLastConfigUpd
 DEFINE_SERDE_HELPER_STRUCT(ShutdownReq) {
   //
   SERDE_STRUCT_FIELD(graceful, true);
+  SERDE_STRUCT_FIELD(userInfo, flat::UserInfo{});
 };
 
 DEFINE_SERDE_HELPER_STRUCT(ShutdownRsp) { SERDE_STRUCT_FIELD(dummy, Void{}); };
