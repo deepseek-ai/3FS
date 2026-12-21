@@ -93,7 +93,7 @@ To build outside Docker, install the packages listed in [docker/Dockerfile.build
 
 - Clang/LLVM 18 (`clang-18`, `clang++-18`, `lld-18`, `g++` for `libstdc++`, plus `clang-format-18`, `clang-tidy-18`, `libclang-rt-18-dev`, and `llvm-18` for formatting, sanitizers, and coverage)
 - CMake 3.25+, Ninja or Unix Makefiles, Meson, `make`, autotools (`autoconf`, `automake`, `libtool`, `m4`), pkg-config, Git, `python3-dev`, and `nasm` (on x86_64)
-- Rust 1.89+ (the build image uses Rust 1.100.1)
+- Rust 1.95+ (the build image uses Rust 1.100.1)
 - System libraries from `docker/Dockerfile.build-env` (Boost, gflags, and glog are built from source by CMake, so their system packages are unnecessary)
 
 During configure, CMake automatically downloads the pinned Boost 1.83.0 archive and FoundationDB client package (plus `fdbserver` and `fdbcli` for test builds). For offline or mirrored builds, pass `-DHF3FS_BOOST_URL` for Boost and `-DHF3FS_FDB_ROOT` (local prefix) or `-DHF3FS_FDB_RELEASE_URL` (mirror) for FoundationDB; see [cmake/Boost.cmake](cmake/Boost.cmake) and [cmake/FoundationDB.cmake](cmake/FoundationDB.cmake) for details. libfuse, Apache Arrow, and (if needed) libpqxx are also downloaded and compiled during the build.
