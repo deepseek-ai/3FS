@@ -244,6 +244,9 @@ int iovcreateByFd(struct hf3fs_iov *iov,
   iov->base = buf;
   iov->iovh = shm.release();
   memcpy(iov->id, id.data, sizeof(iov->id));
+  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
+    return -EINVAL;
+  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -457,6 +460,9 @@ int hf3fs_iovcreate_general(struct hf3fs_iov *iov,
   iov->iovh = shm;
   memcpy(iov->id, shm->id.data, sizeof(iov->id));
 
+  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
+    return -EINVAL;
+  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -577,6 +583,9 @@ int hf3fs_iovopen(struct hf3fs_iov *iov,
   iov->iovh = shm;
   memcpy(iov->id, shm->id.data, sizeof(iov->id));
 
+  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
+    return -EINVAL;
+  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -631,6 +640,9 @@ int hf3fs_iovwrap(struct hf3fs_iov *iov,
   iov->base = (uint8_t *)buf;
   memcpy(iov->id, id, sizeof(iov->id));
 
+  if (strlen(hf3fs_mount_point) >= sizeof(iov->mount_point)) {
+    return -EINVAL;
+  }
   strcpy(iov->mount_point, hf3fs_mount_point);
   iov->size = size;
   iov->block_size = block_size;
@@ -1237,9 +1249,12 @@ int hf3fs_prep_io(struct hf3fs_ior *ior,
   tryInitHf3fs();
 
   auto p = (uint8_t *)ptr;
+  if (!ior || !ior->iorh || read != ior->for_read || !iov || len == 0 || !iov->base || p < iov->base ||
+      len > iov->size || static_cast<size_t>(p - iov->base) > iov->size - len || fd == INT_MIN) {
+    return -EINVAL;
+  }
   auto afd = abs(fd);
-  if (!ior || !ior->iorh || read != ior->for_read || !iov || len <= 0 || !iov->base || p < iov->base ||
-      p + len > iov->base + iov->size || afd >= (int)regfds.size()) {
+  if (afd >= (int)regfds.size()) {
     return -EINVAL;
   }
 
@@ -1462,7 +1477,11 @@ int hf3fs_hardlink(const char *target, const char *link_name) {
     return errno;
   }
   arg.ino = buf.st_ino;
-  strcpy(arg.str, link_path.filename().c_str());
+  auto linkName = link_path.filename().string();
+  if (linkName.size() >= sizeof(arg.str)) {
+    return ENAMETOOLONG;
+  }
+  memcpy(arg.str, linkName.c_str(), linkName.size() + 1);
   res = ioctl(fd, hf3fs::lib::fuse::HF3FS_IOC_HARDLINK, &arg);
   if (res != 0) {
     return errno;
@@ -1473,6 +1492,9 @@ int hf3fs_hardlink(const char *target, const char *link_name) {
 int hf3fs_punchhole(int fd, int n, const size_t *start, const size_t *end, size_t flags) {
   tryInitHf3fs();
 
+  if (n < 0 || n > HF3FS_IOCTL_PUNCH_HOLE_MAX) {
+    return EINVAL;
+  }
   hf3fs::lib::fuse::Hf3fsIoctlPunchHoleArg arg;
   arg.n = n;
   arg.flags = flags;
