@@ -31,6 +31,9 @@ class ConfigAdminAuth {
   CoTryTask<void> authorize(const ShutdownReq &req, serde::CallContext &ctx);
 
  private:
+  // runs the validator and returns a description of the caller for the audit log
+  CoTryTask<std::string> authenticate(const flat::UserInfo &userInfo, serde::CallContext &ctx);
+
   Validator validate_;
   Semaphore slots_{16};
 };
