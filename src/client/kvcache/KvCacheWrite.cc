@@ -12,6 +12,7 @@
 #include "client/kvcache/KvCacheBlobMeta.h"
 #include "client/kvcache/KvCacheChainMapping.h"
 #include "client/kvcache/KvCacheClient.h"
+#include "client/kvcache/KvCacheFragments.h"
 #include "client/kvcache/KvCacheKey.h"
 #include "client/kvcache/Metrics.h"
 #include "client/storage/blob/Blob.h"
@@ -21,6 +22,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/StatusCode.h"
 #include "common/utils/Uuid.h"
+#include "erasure_coding/IsalErasureCodeHelper.h"
 #include "fbs/storage/Common.h"
 
 namespace hf3fs::kvcache {
@@ -93,15 +95,36 @@ CoTask<std::vector<Result<KvWriteRsp>>> KvCacheClient::write(const std::string &
   monitor::ScopedLatencyWriter overallLat(overall_latency, tableTagSet);
   num_ops.addSample(1, tableTagSet);
   batch_size.addSample(blobs.size(), tableTagSet);
-  for (auto &blob : blobs) {
-    blob_data_size.addSample(blob.dataLength, tableTagSet);
-  }
-
-  // Generate stable write contexts per blob — persist across transaction retries for idempotency.
+  // CR checksums are batched per context. EC obtains the logical checksum
+  // from the fragment CRCs after choosing the actual coding group.
+  std::unordered_map<net::CudaContext *, std::vector<size_t>> cudaWrites;
   std::vector<BlobWriteCtx> writeCtxs;
   writeCtxs.reserve(blobs.size());
-  for (size_t i = 0; i < blobs.size(); i++) {
+  for (size_t i = 0; i < blobs.size(); ++i) {
+    const auto &blob = blobs[i];
+    blob_data_size.addSample(blob.dataLength, tableTagSet);
     writeCtxs.push_back({Uuid::random().asString(), folly::Random::rand32(), std::nullopt, std::nullopt});
+    if (blob.buffer.isCuda() && blob.dataLength && blob.dataLength <= blob.buffer.size() &&
+        blob.writesCR(config.direct_write_ec_threshold)) {
+      cudaWrites[blob.buffer.cuda()].push_back(i);
+    }
+  }
+  if (!cudaWrites.empty()) {
+    co_await txnClient_->maybeOffloadToBgPool(true, [&] {
+      for (const auto &[ctx, indices] : cudaWrites) {
+        std::vector<net::RDMABuf> data;
+        data.reserve(indices.size());
+        for (auto i : indices) data.push_back(blobs[i].buffer.first(blobs[i].dataLength));
+        auto crcs = ctx->checksums(data);
+        for (size_t j = 0; j < indices.size(); ++j) {
+          auto &state = writeCtxs[indices[j]];
+          if (crcs)
+            state.dataChecksum = ChecksumInfo{ChecksumType::CRC32C, (*crcs)[j]};
+          else
+            state.checksumError = crcs.error();
+        }
+      }
+    });
   }
 
   auto results = co_await startTransactions<KvBlobUpdate, KvWriteRsp>(
@@ -141,6 +164,14 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeImpl(KvExecutionContextWrapper &c
                                                     BlobWriteCtx &writeCtx) {
   const auto &config = context.config;
   CO_RETURN_ON_ERROR(blob.validate());
+  if (writeCtx.checksumError) co_return makeError(*writeCtx.checksumError);
+  if (blob.buffer.isCuda() && blob.dataLength) {
+    const auto &transport = storageConfig_.create_net_client_for_updates() ? storageConfig_.net_client_for_updates()
+                                                                           : storageConfig_.net_client();
+    if (transport.force_use_tcp() || storageConfig_.chunk_checksum_type() != ChecksumType::CRC32C) {
+      co_return makeError(StorageClientCode::kInvalidArg, "GDR writes require RDMA and CRC32C");
+    }
+  }
 
   auto physicalKey = makePhysicalKey(table, blob.key.key);
 
@@ -158,7 +189,10 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeImpl(KvExecutionContextWrapper &c
   // Retry detection: check if a previous attempt already committed this blob.
   // newEtag is stable across transaction retries, so matching etag proves it's our own write.
   if (crResult->meta && crResult->meta->etag == newEtag) {
-    auto &checksum = writeCtx.ensureChecksum(blob.buffer.ptr(), blob.dataLength);
+    if (!writeCtx.dataChecksum) {
+      co_return makeError(StorageClientCode::kChecksumMismatch, "missing checksum for a committed write");
+    }
+    auto &checksum = *writeCtx.dataChecksum;
     if (crResult->meta->checksum == checksum.value && crResult->meta->length == blob.dataLength) {
       XLOGF(INFO,
             "writeImpl: blob key={} chain={} already committed with matching etag and checksum, skipping",
@@ -182,10 +216,7 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeImpl(KvExecutionContextWrapper &c
 
   auto now = UtcClock::now();
 
-  // Single point of truth for the CR/EC routing rule. Zero-length blobs always take the CR path
-  // (writeEC rejects them, see its entry check); test dataLength == 0 explicitly so a
-  // `direct_write_ec_threshold` of 0 cannot route them into writeEC.
-  const bool isWriteCr = blob.dataLength == 0 || blob.dataLength < config.direct_write_ec_threshold;
+  const bool isWriteCr = blob.writesCR(config.direct_write_ec_threshold);
 
   // Overwrite decision for in-progress write (GcChunk exists)
   if (crResult->gcInfo) {
@@ -248,7 +279,7 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeImpl(KvExecutionContextWrapper &c
                                blobId,
                                blob,
                                newEtag,
-                               writeCtx.ensureChecksum(blob.buffer.ptr(), blob.dataLength),
+                               writeCtx.ensureChecksum(blob),
                                std::move(crResult->meta),
                                std::move(crResult->gcInfo));
   } else {
@@ -259,7 +290,6 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeImpl(KvExecutionContextWrapper &c
                                blobId,
                                blob,
                                newEtag,
-                               writeCtx.ensureChecksum(blob.buffer.ptr(), blob.dataLength),
                                writeCtx,
                                std::move(crResult->meta),
                                std::move(crResult->gcInfo));
@@ -308,7 +338,7 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeCR(KvExecutionContextWrapper &con
                                         KvDataChunk,
                                         blob.dataLength,
                                         blob.dataLength,
-                                        blob.buffer.ptr(),
+                                        blob.buffer.address(),
                                         &iobuffer,
                                         UpdateFlags{},
                                         "",
@@ -527,7 +557,6 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
                                                   const ChunkId &blobId,
                                                   KvBlobUpdate &blob,
                                                   const ETag &newEtag,
-                                                  const ChecksumInfo &dataChecksum,
                                                   BlobWriteCtx &writeCtx,
                                                   std::optional<KvCacheBlobMeta> existingMeta,
                                                   std::optional<KvCacheGcInfo> existingGcInfo) {
@@ -584,6 +613,11 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
       co_return makeError(StorageClientCode::kWriteConflict, "in-progress blob too recent to overwrite");
     }
   }
+
+  // No metadata mutation until workspace allocation, encoding and checksums succeed.
+  auto fragments = co_await ecEncode(context, blob.dataLength, encodingArgs, blob.buffer, &writeCtx.dataChecksum);
+  CO_RETURN_ON_ERROR(fragments);
+  const auto &dataChecksum = writeCtx.ensureChecksum(blob);
 
   // Step 1: Atomic operation — delete existing chunks + create GcChunk (skipped on resume).
   // Resume case: our own previous Step 1 already built & persisted this GcChunk (implicit
@@ -654,11 +688,7 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
   }
   // At this point blob is invisible (MetaChunk deleted or never existed)
 
-  // Step 2: EC encode
-  auto fragments = ecEncode(blob.dataLength, encodingArgs, blob.buffer);
-  CO_RETURN_ON_ERROR(fragments);
-
-  // Step 3: Write EC fragments (with retry logic).
+  // Step 2: Write EC fragments (with retry logic).
   // expectedTags is PER-CHAIN: each target chain's best guess of the etag currently on
   // it, which differs across chains — an old implicit version, an old per-blob group, a crashed writer's
   // residual, our own resume's newEtag, or empty. It is NOT a per-blob / implicit category choice.
@@ -677,7 +707,7 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
                                                blob.key);
   CO_RETURN_ON_ERROR(writeResult);
 
-  // Step 4: Atomic commit — write MetaChunk + delete GcChunk
+  // Step 3: Atomic commit — write MetaChunk + delete GcChunk
   {
     auto parentKeyStr = blob.parentKey ? blob.parentKey->key : std::string();
     auto meta = KvCacheBlobMeta::createEC(blob.dataLength,
@@ -802,7 +832,7 @@ CoTryTask<void> KvCacheClient::writeECFragments(KvExecutionContextWrapper &conte
                                          ecChunkId,
                                          fragmentLen,
                                          chunkSize,
-                                         fragments[idx].first.ptr(),
+                                         fragments[idx].first.address(),
                                          &iobuffers[idx],
                                          flags,
                                          states[idx].currentExpectedTag,
@@ -956,7 +986,7 @@ CoTryTask<void> KvCacheClient::writeECFragments(KvExecutionContextWrapper &conte
                                               ecChunkId,
                                               fragmentLen,
                                               chunkSize,
-                                              fragments[idx].first.ptr(),
+                                              fragments[idx].first.address(),
                                               &iobuffers[idx],
                                               UpdateFlags{},
                                               states[idx].currentExpectedTag,
@@ -1021,21 +1051,73 @@ CoTryTask<void> KvCacheClient::writeECFragments(KvExecutionContextWrapper &conte
 }
 
 // ============================================================================
-// ecEncode — static EC encode helper, a thin wrapper of blob::encodeFragments
+// ecEncode: shared by writes, migration and repair.
 // ============================================================================
 
-Result<std::vector<std::pair<net::RDMABuf, ChecksumInfo>>> KvCacheClient::ecEncode(uint64_t length,
-                                                                                   const EncodingArgs &encodingArgs,
-                                                                                   net::RDMABuf buffer) {
-  // Parity goes right after the data in `buffer`. ISA-L only, matching KvCache reconstruct:
-  // encodeFragments rejects any other encoding.
+static Result<std::vector<std::pair<net::RDMABuf, ChecksumInfo>>> encodeCuda(uint64_t length,
+                                                                             const EncodingArgs &args,
+                                                                             const net::RDMABuf &buffer,
+                                                                             std::optional<ChecksumInfo> *logicalCrc) {
+  auto helper = erasure_coding::IsalErasureCodeHelper::getOrCreate(args);
+  RETURN_ON_ERROR(helper);
+  const auto k = args.dataFragments;
+  const auto m = args.parityFragments;
+  detail::ECBuffer layout(buffer, length, k, m);
+  RETURN_ON_ERROR(layout.validate());
+  RETURN_ON_ERROR(layout.prepare());
+  RETURN_ON_ERROR(layout.copyTail(true));
+  std::vector<net::RDMABuf> parts;
+  parts.reserve(k + m);
+  for (uint32_t i = 0; i < k + m; ++i) parts.push_back(layout.fragment(i));
+  auto ranges = std::span(parts);
+  RETURN_ON_ERROR(buffer.cuda()->transform(ranges.first(k), ranges.subspan(k), (*helper)->parityMatrix()));
+  // For the partial data fragment, hash its valid prefix once. Append at
+  // most k-1 zero bytes to the fragment CRC, not to the logical blob CRC.
+  auto remainder = layout.tail();
+  if (remainder) parts[layout.direct] = parts[layout.direct].first(remainder);
+  auto crcs = buffer.cuda()->checksums(parts);
+  RETURN_ON_ERROR(crcs);
+  if (logicalCrc) {
+    ChecksumInfo logical;
+    for (uint32_t i = 0; i < layout.direct + (remainder != 0); ++i) {
+      RETURN_ON_ERROR(logical.combine(ChecksumInfo{ChecksumType::CRC32C, (*crcs)[i]}, parts[i].size()));
+    }
+    if (*logicalCrc && **logicalCrc != logical) {
+      return makeError(StorageClientCode::kChecksumMismatch, "CUDA source changed during EC retry");
+    }
+    *logicalCrc = logical;
+  }
+  if (remainder) {
+    parts[layout.direct] = layout.fragment(layout.direct);
+    constexpr uint8_t zeros[256]{};
+    auto &crc = (*crcs)[layout.direct];
+    crc = ~crc32c::extend(~crc, zeros, layout.fragmentLen - remainder);
+  }
+  std::vector<std::pair<net::RDMABuf, ChecksumInfo>> fragments;
+  fragments.reserve(parts.size());
+  for (size_t i = 0; i < parts.size(); ++i) {
+    fragments.emplace_back(std::move(parts[i]), ChecksumInfo{ChecksumType::CRC32C, (*crcs)[i]});
+  }
+  return fragments;
+}
+
+CoTryTask<KvCacheClient::Fragments> KvCacheClient::ecEncode(KvExecutionContextWrapper &context,
+                                                            uint64_t length,
+                                                            const EncodingArgs &encodingArgs,
+                                                            net::RDMABuf buffer,
+                                                            std::optional<ChecksumInfo> *logicalCrc) {
+  if (buffer.isCuda()) {
+    Result<Fragments> result = makeError(StatusCode::kUnknown);
+    co_await context.onGpu([&] { result = encodeCuda(length, encodingArgs, buffer, logicalCrc); });
+    co_return result;
+  }
   auto parityBufs = storage::client::blob::tailParityBufs(encodingArgs, length, buffer);
-  RETURN_ON_ERROR(parityBufs);
-  return storage::client::blob::encodeFragments(encodingArgs,
-                                                length,
-                                                buffer,
-                                                std::move(*parityBufs),
-                                                ChecksumType::CRC32C);
+  CO_RETURN_ON_ERROR(parityBufs);
+  co_return storage::client::blob::encodeFragments(encodingArgs,
+                                                   length,
+                                                   buffer,
+                                                   std::move(*parityBufs),
+                                                   ChecksumType::CRC32C);
 }
 
 // ============================================================================

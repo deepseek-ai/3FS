@@ -303,6 +303,7 @@ class KvCacheLibImplClient final : public KvCacheLibClient, public std::enable_s
 
   // Set by shutdown(); later IO of the tables fails instead of using torn-down components.
   std::atomic<bool> stopped_{false};
+  std::shared_ptr<net::CudaContext::Registry> cudaRegistry_ = std::make_shared<net::CudaContext::Registry>();
 
   // Config. Only the members of the factory that created this client are set. They are declared before the
   // clients below, which keep references to them, so they are destroyed after those clients.
@@ -397,6 +398,18 @@ class KvCacheLibImplClient final : public KvCacheLibClient, public std::enable_s
   // Per-NUMA executor groups, created last.
   Status addNumaExecutors(const NumaConfig &numaConfig);
 };
+
+Result<std::shared_ptr<IoBufHandle>> KvCacheLibClient::register_cuda_buf(void *device_ptr,
+                                                                         size_t size,
+                                                                         int numa_node) const {
+  auto client = dynamic_cast<const KvCacheLibImplClient *>(this);
+  if (!client) return Status{.code_ = StatusCode::kNotSupported, .message = "CUDA requires the RDMA client"};
+  if (client->stopped_.load()) return shutDownStatus();
+  auto &registry = client->cudaRegistry_;
+  auto buf = registry->registerBuffer(device_ptr, size);
+  if (!buf) return toLibStatus(buf.error());
+  return std::make_shared<IoBufHandle>(std::move(*buf), numa_node, registry);
+}
 
 /// Table handle: the client plus a table name.
 class KvCacheLibImplTable final : public KvCacheLibTable {
@@ -852,6 +865,10 @@ std::vector<Result<ReadResponse>> KvCacheLibImplClient::read(const std::string &
   std::vector<hf3fs::kvcache::KvBlobReadReq> kvReqs;
   kvReqs.reserve(count);
   for (size_t i = 0; i < count; ++i) {
+    const auto &buf = reqs[i].buf;
+    if (buf && buf->registry && buf->registry != cudaRegistry_) {
+      return makeErrorVec<Result<ReadResponse>>(count, "CUDA buffer belongs to a different SDK instance");
+    }
     kvReqs.push_back(toInnerType(reqs[i]));
   }
 
@@ -910,6 +927,10 @@ std::vector<Status> KvCacheLibImplClient::write(const std::string &table,
   std::vector<hf3fs::kvcache::KvBlobUpdate> kvUpdates;
   kvUpdates.reserve(count);
   for (size_t i = 0; i < count; ++i) {
+    const auto &buf = reqs[i].buf;
+    if (buf && buf->registry && buf->registry != cudaRegistry_) {
+      return makeErrorVec<Status>(count, "CUDA buffer belongs to a different SDK instance");
+    }
     kvUpdates.push_back(toInnerType(reqs[i]));
   }
 

@@ -108,7 +108,7 @@ struct IBSocketRuntime {
   uint64_t deviceSelectorBase(const AddressList &endpoint);
 
   static uint64_t slotKey(const AddressList &endpoint, uint32_t slot) {
-    return folly::hash::hash_combine(std::hash<AddressList>{}(endpoint.tcp()), slot);
+    return folly::hash::hash_combine(std::hash<AddressList>{}(endpoint.tcp()), endpoint.affinity.key(), slot);
   }
   void setSlotNic(const AddressList &endpoint, uint32_t slot, uint64_t nic) {
     auto key = slotKey(endpoint, slot);

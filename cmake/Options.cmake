@@ -29,6 +29,7 @@ function(hf3fs_validate_choice name)
 endfunction()
 
 option(BUILD_TESTING "Build 3FS tests" ON)
+option(HF3FS_ENABLE_GDR "Enable NVIDIA GPUDirect RDMA in the KV cache SDK" OFF)
 option(HF3FS_BUILD_BENCHMARKS "Build 3FS benchmarks" OFF)
 option(HF3FS_BUILD_TOOLS "Build 3FS development tools" ON)
 option(HF3FS_PYBIND11_STABLE_ABI "Build Python extensions against the CPython stable ABI (abi3)" OFF)

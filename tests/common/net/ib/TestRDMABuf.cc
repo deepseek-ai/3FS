@@ -22,9 +22,7 @@ class TestRDMARemoteBuf : public test::SetupIB {};
 TEST_F(TestRDMARemoteBuf, Basic) {
   RDMARemoteBuf buf;
   ASSERT_FALSE(buf);
-  for (auto rkey : buf.rkeys_) {
-    EXPECT_EQ(rkey, RDMARemoteBuf::Rkey());
-  }
+  EXPECT_EQ(buf.keys().mask, 0);
 
   auto rdmaBuf = RDMABuf::allocate(4 << 20);
   ASSERT_TRUE(rdmaBuf);

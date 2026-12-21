@@ -53,8 +53,8 @@ struct BlobMeta {
   }
 };
 
-/// RDMA buffer, opaque to SDK users: obtain it from KvCacheLibClient::register_io_buf() and slice
-/// it with sub_slice(). In-tree code may include IoBufHandle.h for the definition.
+/// Opaque registered buffer. Use register_io_buf() for host memory or register_cuda_buf()
+/// for NVIDIA device memory. All sub_slice() handles retain the underlying registration.
 struct IoBufHandle;
 
 // ---- NUMA Configuration ----
@@ -111,8 +111,7 @@ struct ReadRequest {
   /// Data length in bytes. The RDMA implementation ignores it (the actual length comes from the
   /// blob's MetaChunk); the in-memory implementation uses it as the copy upper bound, so callers
   /// should still set it to the number of bytes they expect to read.
-  /// For EC blobs with RS(k,m), buf size must be at least dataLength * (k+m) / k
-  /// to hold both data and parity fragments.
+  /// For EC(k,m), host buffers require ceil(length/k)*(k+m) bytes. CUDA slices need only length.
   uint64_t dataLength = 0;
 };
 
@@ -130,8 +129,7 @@ struct WriteRequest {
   /// NUMA validation, and a batch consisting only of such requests runs on a round-robin executor.
   std::shared_ptr<IoBufHandle> buf;
   /// Actual data length in bytes. 0 writes a zero-length blob (metadata only, no data chunk).
-  /// For EC blobs with RS(k,m), buf size must be at least dataLength * (k+m) / k
-  /// to hold both data and parity fragments.
+  /// For EC(k,m), host buffers require ceil(length/k)*(k+m) bytes. CUDA slices need only length.
   uint64_t dataLength = 0;
   std::optional<BlobKey> parentKey;
   /// User-defined attributes as a flat list of (key, value) pairs with UNIQUE keys. The caller
@@ -206,6 +204,12 @@ class HF3FS_KVCACHE_API KvCacheLibClient {
   /// NOTE: Takes raw pointer + size instead of std::span for ABI stability (see IO operations note).
   /// @param numa_node  NUMA node the buffer is allocated on (-1 if unspecified).
   std::shared_ptr<IoBufHandle> register_io_buf(uint8_t *data, size_t size, int numa_node) const;
+  /// Register a host-page aligned NVIDIA device pool in its current CUDA context.
+  /// The caller owns the allocation and context until the last slice is released.
+  /// Finish producer work before write(); enqueue consumers only after a successful read().
+  /// NUMA selects the CPU executor, not the HCA. Unsupported builds return an error.
+  Result<std::shared_ptr<IoBufHandle>> register_cuda_buf(void *device_ptr, size_t size, int numa_node = -1) const;
+  /// Returns nullptr if the requested range is outside this view.
   std::shared_ptr<IoBufHandle> sub_slice(const IoBufHandle &handle, uint64_t offset, uint64_t length) const;
 
   // ---- Factory methods ----
@@ -270,9 +274,9 @@ class HF3FS_KVCACHE_API KvCacheLibClient {
   /// Thread-safe.
   virtual std::string app_config() const = 0;
 
-  /// Shutdown and release all resources (also called by destructor). Must not run concurrently with IO of its
-  /// tables; IO started afterwards fails with kNotInitialized.
-  /// Tears down in reverse order: KvCacheClient -> MgmtdClient -> net::Client -> IBManager -> Monitor.
+  /// Shutdown and release all resources (also called by destructor). Must not run concurrently with registration or IO
+  /// of its tables; IO started afterwards fails with kNotInitialized. Tears down in reverse order: KvCacheClient ->
+  /// MgmtdClient -> net::Client -> IBManager -> Monitor.
   virtual void shutdown() = 0;
 };
 

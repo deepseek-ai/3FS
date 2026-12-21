@@ -52,6 +52,7 @@ struct RDMAPathPreference {
   std::optional<uint64_t> avoidLocalNic;
   std::optional<uint64_t> preferredRemoteNic;
   std::span<const uint64_t> occupiedRemoteNics;
+  RDMAAffinity affinity;
 };
 
 struct IBDeviceInfo {
@@ -135,7 +136,8 @@ struct IBQueryRsp {
   void findMatchDevices(const std::string &describe,
                         std::vector<IBQueryRsp::Match> &ibMatches,
                         std::vector<IBQueryRsp::Match> &roceMatches,
-                        bool checkZone);
+                        bool checkZone,
+                        RDMAAffinity affinity = {});
 };
 
 struct IBConnectConfig {

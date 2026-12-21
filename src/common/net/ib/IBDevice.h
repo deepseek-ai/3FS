@@ -141,11 +141,11 @@ class IBDevice : public std::enable_shared_from_this<IBDevice> {
     }
   };
 
-  static constexpr size_t kMaxDeviceCnt = 4;
+  static constexpr size_t kMaxDeviceCnt = RDMAAffinity::kMaxDevices;
   static const std::vector<IBDevice::Ptr> &all();
   static void dumpAllDevices(std::string_view reason) noexcept;
   static IBDevice::Ptr get(uint8_t devId) {
-    if (all().size() < devId) {
+    if (all().size() <= devId) {
       return nullptr;
     }
     return all().at(devId);
@@ -180,7 +180,7 @@ class IBDevice : public std::enable_shared_from_this<IBDevice> {
   uint64_t linkSpeedGbps() const;
   uint64_t linkSpeedGbps(uint8_t portNum) const;
 
-  ibv_mr *regMemory(void *addr, size_t length, int access) const;
+  ibv_mr *regMemory(void *addr, size_t length, int access, int dmaBuf = -1) const;
   int deregMemory(ibv_mr *mr) const;
 
   // ===== live socket registry (port-down handling) =====

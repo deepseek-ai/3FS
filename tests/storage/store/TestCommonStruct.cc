@@ -66,8 +66,9 @@ TEST(TestCommonStruct, UpdateJobCopiesOnlyRequestedNode) {
   expected.length = 3;
   expected.chunkSize = 4096;
   expected.key = {{ChainId{7}, ChainVer{11}}, ChunkId{17, 19}};
-  expected.rdmabuf = net::RDMARemoteBuf{0x1000, expected.length, {}};
-  expected.rdmabuf.rkeys()[0] = {0x1234, 2};
+  net::RDMARemoteBuf::Keys keys;
+  ASSERT_TRUE(keys.insert(2, 0x1234));
+  expected.rdmabuf = net::RDMARemoteBuf{0x1000, expected.length, keys};
   expected.updateVer = ChunkVer{23};
   expected.updateType = UpdateType::WRITE;
   expected.checksum = {ChecksumType::CRC32C, 29};
@@ -459,7 +460,9 @@ TEST(TestCommonStruct, Normal) {
     BatchReadReq req;
     req.payloads.emplace_back();
     req.payloads.back().key.chunkId = ChunkId(1, 1);
-    req.payloads.back().rdmabuf.rkeys()[0].devId = 0;
+    net::RDMARemoteBuf::Keys keys;
+    ASSERT_TRUE(keys.insert(0, 0));
+    req.payloads.back().rdmabuf = {0, 0, keys};
     auto out = serde::serialize(req);
     XLOGF(INFO, "single read req size: {}, json: {}", out.length(), req);
 

@@ -275,7 +275,16 @@ CoTask<void> Transport::closeIB() {
     XLOGF(DBG, "Wait ib socket {} last read/write finished begin", fmt::ptr(socket_.get()));
     co_await lastReadAndWriteFinished_;
     XLOGF(DBG, "Wait ib socket {} last read/write finished end", fmt::ptr(socket_.get()));
-    co_await dynamic_cast<IBSocket *>(socket_.get())->close();
+    auto *ib = ibSocket();
+    if (endpoint_.affinity.required) {
+      // A late one-sided operation must not reach a reused GPU slice. Never
+      // report the timeout to the owner while the old QP can still accept it.
+      while (ib->forceQpError() != 0) {
+        co_await folly::coro::sleep(std::chrono::milliseconds(100));
+      }
+    } else {
+      co_await ib->close();
+    }
   }
 }
 

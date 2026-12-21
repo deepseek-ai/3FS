@@ -109,6 +109,13 @@ class ClientContext {
         co_return makeError(std::move(acquireResult.error()));
       }
       auto transport = std::move(acquireResult.value());
+      if (UNLIKELY(destAddrs_.affinity.required)) {
+        auto *ib = transport->ibSocket();
+        if (!ib || !ib->device() || !destAddrs_.affinity.allows(ib->device()->id())) {
+          net::Waiter::instance().sendFail(uuid);
+          co_return makeError(RPCCode::kIBDeviceNotFound, "transport has no registered local HCA");
+        }
+      }
       // Once handed off, concurrent writers may already have taken the request
       // even if send() returns a failure list. Never downgrade this observation.
       if (mayHaveBeenSent) *mayHaveBeenSent = true;
@@ -116,6 +123,9 @@ class ClientContext {
       if (UNLIKELY(failList.has_value())) {
         // Transport was invalidated right after acquire — send failed.
         net::Waiter::instance().sendFail(uuid);
+        if (destAddrs_.affinity.required && options.closeTransportOnTimeout) {
+          co_await folly::coro::co_withCancellation(folly::CancellationToken{}, transport->closeIB());
+        }
         co_return makeError(Status(RPCCode::kSendFailed, "transport invalidated after acquire"));
       }
     } else if (std::holds_alternative<net::Transport *>(connectionSource_)) {
@@ -142,7 +152,9 @@ class ClientContext {
     }
 
     if (UNLIKELY(!item.status)) {
-      if (item.status.code() == RPCCode::kTimeout && std::holds_alternative<net::IOWorker *>(connectionSource_)) {
+      bool fence = destAddrs_.affinity.required && options.closeTransportOnTimeout;
+      if ((item.status.code() == RPCCode::kTimeout || fence) &&
+          std::holds_alternative<net::IOWorker *>(connectionSource_)) {
         // Since we acquire a ready connection before sending, a timeout here
         // means the server is genuinely unresponsive. Close the transport and
         // check connections to clean up any broken state.
@@ -155,7 +167,7 @@ class ClientContext {
           // closeIB() invalidates the transport with reason kError, so tryToCleanUp
           // also marks the RDMA path (remote NIC) as failed and reconnects prefer
           // another NIC; no explicit path marking is needed here.
-          co_await item.transport->closeIB();
+          co_await folly::coro::co_withCancellation(folly::CancellationToken{}, item.transport->closeIB());
           // Deprioritize this address so that subsequent acquires of a multi-address
           // endpoint prefer a sibling address of the same server.
           ioWorker->markAddressFailure(checkAddr);

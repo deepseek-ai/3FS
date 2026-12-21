@@ -56,7 +56,7 @@ CoTryTask<Rsp> callSerdeRpcMethod(hf3fs::net::Client &client,
     }
     // Preserve the existing protocol-specific exemption; this flag is not a
     // classification of whether the request transfers data.
-    if (BITFLAGS_CONTAIN(request.featureFlags, FeatureFlags::CHECK_RDMA_BUFFER)) {
+    if (!addresses.affinity.required && BITFLAGS_CONTAIN(request.featureFlags, FeatureFlags::CHECK_RDMA_BUFFER)) {
       needsFence = false;
       protectedProtocol = true;
     }
@@ -88,8 +88,14 @@ CoTryTask<Rsp> callSerdeRpcMethod(hf3fs::net::Client &client,
   // options. In particular, a caller cannot disable a required legacy fence.
   auto requestOptions = options ? *options : net::UserRequestOptions{};
   requestOptions.closeTransportOnTimeout = needsFence;
+  // A transport retry can detach the waiter from the original QP. For GPU
+  // buffers only retry at the storage layer, after that QP has been fenced.
+  if (addresses.affinity.required) requestOptions.sendRetryTimes = 0;
   options = &requestOptions;
   auto clientCtx = client.serdeCtx(addresses);
+  if (UNLIKELY(addresses.affinity.required && clientCtx.addrs() != addresses)) {
+    co_return makeError(StorageClientCode::kNoRDMAInterface, "cannot force GPU transfers onto TCP");
+  }
 
   // These control RPCs check expiry on the server even when the caller does not collect timing metrics.
   serde::Timestamp controlTimestamp;

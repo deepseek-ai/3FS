@@ -236,8 +236,9 @@ class TestStorageMessenger : public net::test::SetupIB {
   }
 
   template <auto Method, typename Req>
-  void checkTimeout(Req req, bool closes) {
-    const net::AddressList addresses{server_->groups().front()->addressList().front()};
+  void checkTimeout(Req req, bool closes, net::RDMAAffinity affinity = {}) {
+    net::AddressList addresses{server_->groups().front()->addressList().front()};
+    addresses.affinity = affinity;
     net::UserRequestOptions options;
     options.timeout = 5_s;
     // An unsafe request must close even if a caller accidentally disables it;
@@ -287,6 +288,8 @@ class TestStorageMessenger : public net::test::SetupIB {
     checkTimeout<Method>(req, true);  // inline head, RDMA tail
     BITFLAGS_SET(req.featureFlags, FeatureFlags::CHECK_RDMA_BUFFER);
     checkTimeout<Method>(req, false);  // existing protected write protocol
+    // A sender-status check alone cannot reclaim an in-flight GPU source.
+    checkTimeout<Method>(req, true, {net::RDMAAffinity::kAll, net::RDMAAffinity::kAll});
     req.featureFlags = 0;
     req.payload.next->inlinebuf.data = {2};
     checkTimeout<Method>(req, false);  // all inline chain
