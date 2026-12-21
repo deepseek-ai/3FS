@@ -823,7 +823,8 @@ pub fn result_page(
                 format!(
                     r#"<div style="margin-top:12px;padding-top:10px;border-top:1px solid #f1f5f9;display:flex;align-items:center;gap:10px">
   <button id="{btn_id}" class="btn"
-    onclick="checkChunk(this,'{ep}','{at}',{chain_id},{chain_ver},'{cid}',{chunk_size},'{res_id}')"
+    data-ep="{ep}" data-at="{at}" data-chain-id="{chain_id}" data-chain-ver="{chain_ver}"
+    data-cid="{cid}" data-length="{chunk_size}" data-res="{res_id}" onclick="checkChunk(this)"
     style="font-size:12px;padding:4px 12px">Check</button>
   <span id="{res_id}" style="font-size:12px"></span>
 </div>"#,
@@ -980,15 +981,17 @@ pub fn result_page(
 
     let check_script = format!(
         r#"<script>
-function checkChunk(btn, ep, at, chainId, chainVer, chunkId, length, resId) {{
-  var res = document.getElementById(resId);
+function checkChunk(btn) {{
+  // values come from data- attributes so that none of them is ever parsed as script
+  var d0 = btn.dataset, length = d0.length;
+  var res = document.getElementById(d0.res);
   btn.disabled = true;
   res.innerHTML = '<span style="color:#64748b">Checking\u2026</span>';
-  var url = '{api_base}/api/chunk-check?endpoint=' + encodeURIComponent(ep)
-    + '&auth_token=' + encodeURIComponent(at)
-    + '&chain_id=' + chainId
-    + '&chain_ver=' + chainVer
-    + '&chunk_id=' + encodeURIComponent(chunkId)
+  var url = '{api_base}/api/chunk-check?endpoint=' + encodeURIComponent(d0.ep)
+    + '&auth_token=' + encodeURIComponent(d0.at)
+    + '&chain_id=' + d0.chainId
+    + '&chain_ver=' + d0.chainVer
+    + '&chunk_id=' + encodeURIComponent(d0.cid)
     + '&length=' + length;
   fetch(url).then(function(r){{return r.json();}}).then(function(d){{
     btn.disabled = false;

@@ -1968,6 +1968,7 @@ pub async fn handle_chunk_check(Query(params): Query<CheckChunkParams>) -> Respo
         std::sync::OnceLock::new();
     let http_client = match HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
+            .no_proxy()
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())

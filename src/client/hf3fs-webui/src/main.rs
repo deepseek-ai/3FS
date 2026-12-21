@@ -231,17 +231,9 @@ async fn main() {
             "/settings/clusters/{name}/delete",
             post(handle_cluster_delete),
         )
-        // API (gated behind require_api_token when SSO is disabled and api_tokens are configured)
-        .merge(
-            Router::new()
-                .route("/api/refresh", post(handle_refresh))
-                .route("/api/disk-alerts", get(handle_disk_alerts))
-                .route("/api/chunk-check", get(handle_chunk_check))
-                .layer(axum::middleware::from_fn_with_state(
-                    Arc::clone(&state),
-                    api::require_api_token,
-                )),
-        )
+        // API
+        .route("/api/refresh", post(handle_refresh))
+        .route("/api/disk-alerts", get(handle_disk_alerts))
         // ── SSO / OIDC (must stay reachable without a session) ──
         .route("/callback", get(handle_sso_callback))
         .route("/sso/login", get(handle_sso_login))
@@ -290,6 +282,7 @@ async fn main() {
         .route("/{cluster_name}/file-topology", get(handle_file_topology))
         .route("/{cluster_name}/blob", get(handle_blob))
         .route("/{cluster_name}/blob/{blob_id}", get(handle_blob_detail))
+        .route("/api/chunk-check", get(handle_chunk_check))
         .fallback(handle_404)
         .with_state(Arc::clone(&state));
 
