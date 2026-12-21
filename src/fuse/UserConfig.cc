@@ -10,7 +10,9 @@ void UserConfig::init(FuseConfig &config) {
   storageMaxConcXmit_ = config.storage().net_client().rdma_control().max_concurrent_transmission();
 
   onConfigUpdated_ = config.addCallbackGuard([&config = config, this] {
-    storageMaxConcXmit_ = config.storage().net_client().rdma_control().max_concurrent_transmission();
+    if (!inSysConfigUpdate_.load()) {
+      storageMaxConcXmit_ = config.storage().net_client().rdma_control().max_concurrent_transmission();
+    }
 
     std::lock_guard lock(userMtx_);
     for (auto u : users_) {
@@ -60,6 +62,9 @@ Result<VirtAttrs> UserConfig::setConfig(const char *key, const char *val, const 
   XLOGF(DBG, "key {} is sys {} idx {}", key - 4, isSys, kidx);
 
   if (isSys) {
+    if (ui.uid != meta::Uid(0)) {
+      return makeError(MetaCode::kNoPermission, fmt::format("only root can modify system key '{}'", key - 4));
+    }
     if (!strcmp(key, "storage.net_client.rdma_control.max_concurrent_transmission")) {
       auto n = atoi(val);
       if (n <= 0 || n > 2 * storageMaxConcXmit_) {
@@ -73,6 +78,8 @@ Result<VirtAttrs> UserConfig::setConfig(const char *key, const char *val, const 
       }
     }
 
+    inSysConfigUpdate_.store(true);
+    SCOPE_EXIT { inSysConfigUpdate_.store(false); };
     RETURN_ON_ERROR(config_->atomicallyUpdate({std::make_pair(key, val)}, true));
     return makeVirtSymlink(configIid(true, kidx), val, 0400, ui.uid.toUnderType(), ui.gid.toUnderType());
   } else {
@@ -100,6 +107,7 @@ Result<VirtAttrs> UserConfig::setConfig(const char *key, const char *val, const 
 
     auto lconf = configs_->table[uidx].load();
 
+    std::lock_guard lock2(lconf->mtx);
     auto kv = std::make_pair(key, val);
     auto res = lconf->config.atomicallyUpdate({kv}, true);
     RETURN_ON_ERROR(res);
