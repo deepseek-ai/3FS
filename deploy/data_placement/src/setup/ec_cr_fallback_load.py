@@ -55,7 +55,15 @@ def load_chains(table_dir: str, batches: List[str]) -> List[List[Disk]]:
 
 
 def analyze(cr: List[List[Disk]], ec: List[List[Disk]], cr_group_size: int, k: int):
-  group_width = len(ec) * cr_group_size // len(cr)
+  # An integral EC width alone does not guarantee a complete last CR group.
+  if cr_group_size <= 0 or not cr or len(cr) % cr_group_size:
+    raise ValueError(f"{len(cr)} CR chains must form whole groups of positive size (cr_group_size={cr_group_size})")
+  num_groups = len(cr) // cr_group_size
+  group_width, remainder = divmod(len(ec), num_groups)
+  if remainder or not group_width:
+    raise ValueError(f"{len(ec)} EC chains must split evenly into {num_groups} nonempty groups")
+  if not 0 < k < group_width:
+    raise ValueError(f"data_fragments {k} must be in (0, {group_width})")
   shard = cr_group_size / k
   ec_on: Dict[Disk, List[int]] = defaultdict(list)
   for j, chain in enumerate(ec):
@@ -92,16 +100,17 @@ def main():
 
   cr = load_chains(args.cr_dir, args.batch)
   ec = load_chains(args.ec_dir, args.batch)
-  assert all(len(c) == 1 for c in ec), "EC chains must have one target each"
+  if any(len(c) != 1 for c in ec):
+    parser.error("EC chains must have one target each")
   replicas = {len(c) for c in cr}
-  assert len(replicas) == 1, f"CR chains have mixed replica counts: {replicas}"
-  assert (len(ec) * args.cr_group_size) % len(cr) == 0, \
-      f"{len(ec)} EC chains do not form whole groups for {len(cr)} CR chains / cr_group_size {args.cr_group_size}"
-  group_width = len(ec) * args.cr_group_size // len(cr)
+  if len(replicas) > 1:
+    parser.error(f"CR chains have mixed replica counts: {replicas}")
 
   for k in args.data_fragments:
-    assert 0 < k < group_width, f"data_fragments {k} must be in (0, {group_width})"
-    width, shard, normal, hottest, per_failure, changed = analyze(cr, ec, args.cr_group_size, k)
+    try:
+      width, shard, normal, hottest, per_failure, changed = analyze(cr, ec, args.cr_group_size, k)
+    except ValueError as error:
+      parser.error(str(error))
     failures = sum(hottest.values())
     normals = ", ".join(f"{v:g}" for v in sorted(set(round(v, 4) for v in normal.values())))
     print(f"## EC {k}+{width - k}\n")
