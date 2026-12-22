@@ -89,10 +89,12 @@ def test_render_html_embeds_data(tmp_path):
   # EC passed first: the page still lists CR (metadata) first.
   batches = [Batch(NODE_IDS, {"CR": (10, 10), "EC": (100, 100)})]
   path = render_html(batches, NUM_NODES_PER_HOST, [ec, cr], str(tmp_path / "viz" / "chains.html"))
-  page = open(path).read()
+  with open(path, encoding="utf-8") as fin:
+    page = fin.read()
 
   assert "__DATA_JSON__" not in page and "__PLOTLYJS__" not in page and "__TITLE__" not in page
   assert "Plotly" in page
+  assert "CR + EC chain tables · nodes 10001–10012" in page
   match = re.search(r'<script type="application/json" id="viz-data">(.*?)</script>', page, re.S)
   data = json.loads(match.group(1))
   assert [t["type"] for t in data["tables"]] == ["CR", "EC"]

@@ -240,12 +240,12 @@ def render_html(batches: List[Batch], num_nodes_per_host: int, tables: List[dict
     tables=tables,
   )
   data_json = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
-  page = (TEMPLATE_PATH.read_text()
+  page = (TEMPLATE_PATH.read_text(encoding="utf-8")
           .replace("__TITLE__", html.escape(title))
           .replace("__DATA_JSON__", data_json)
           .replace("__PLOTLYJS__", plotly.offline.get_plotlyjs()))
   os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-  with open(output_path, "w") as fout:
+  with open(output_path, "w", encoding="utf-8") as fout:
     fout.write(page)
   return output_path
 
