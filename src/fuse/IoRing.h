@@ -119,6 +119,8 @@ struct IoRingProcessState {
 
   std::pair<size_t, size_t> distinctCounts() const { return {distinctFiles.size(), distinctBufs.size()}; }
 
+  // The job's IO args, copied out of the ring once: the client can change the ring at any time.
+  std::vector<IoArgs> ioArgs;
   std::vector<ssize_t> res;
   std::vector<std::shared_ptr<RcInode>> inodes;
   std::vector<Result<lib::ShmBufForIO>> bufs;
@@ -151,6 +153,7 @@ struct IoRingProcessState {
     };
     // Tickets point into the inodes.
     release(writeTickets);
+    release(ioArgs);
     release(res);
     release(inodes);
     release(bufs);
@@ -257,7 +260,9 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
   // up to maxIos IOs and maxBytes bytes in total (0 = no byte limit).
   void startJob(IoRingJob &job, int maxIos, size_t maxBytes);
   int cqeCount() const { return (cqeHead.load() + entries - cqeTail.load()) % entries; }
-  bool hasUnclaimedSqes() const { return sqeHead.load() != sqeTail.load(); }
+  bool hasUnclaimedSqes() const { return sqeCount(sqeTail.load()) > 0; }
+  // The markers and the sqes are in memory the client can write, check them before use.
+  bool inRing(int32_t i) const { return i >= 0 && i < entries; }
 
   CoTask<void> process(
       const IoRingJob &job,
@@ -265,9 +270,8 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
       storage::client::StorageClient &storageClient,
       const storage::client::IoOptions &storageIo,
       UserConfig &userConfig,
-      std::function<CoTask<void>(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int)>
-          &&lookupFiles,
-      std::function<void(std::vector<Result<lib::ShmBufForIO>> &, const IoArgs *, const IoSqe *, int)> &&lookupBufs);
+      std::function<CoTask<void>(std::vector<std::shared_ptr<RcInode>> &, const std::vector<IoArgs> &)> &&lookupFiles,
+      std::function<void(std::vector<Result<lib::ShmBufForIO>> &, const std::vector<IoArgs> &)> &&lookupBufs);
 
  public:
   bool addSqe(int idx, void *userdata) {
@@ -358,10 +362,19 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
   IoRingJob claimJob(int spt, int count);
   void appendSqes(IoRingJob &job, int spt, int count);
   void completeSqes(const IoRingJob::Sqes &sqes, const std::vector<ssize_t> &res);
-  int sqeCount() const { return (sqeHead.load() + entries - sqeTail.load()) % entries; }
+  // Submissions after tail, 0 if a marker is out of the ring.
+  int sqeCount(int32_t tail) const {
+    auto h = sqeHead.load();
+    return inRing(h) && inRing(tail) ? (h + entries - tail) % entries : 0;
+  }
+  // Completions that can still be promised to new claims, 0 if a marker is out of the ring.
+  int availCqes() const {
+    auto h = cqeHead.load(), t = cqeTail.load();
+    return inRing(h) && inRing(t) ? entries - 1 - processing_ - (h + entries - t) % entries : 0;
+  }
   [[nodiscard]] bool addCqe(int idx, ssize_t res, void *userdata) {
-    auto h = cqeHead.load();
-    if ((h + 1) % entries == cqeTail.load()) {
+    auto h = cqeHead.load(), t = cqeTail.load();
+    if (!inRing(h) || !inRing(t) || (h + 1) % entries == t) {
       return false;
     }
 
