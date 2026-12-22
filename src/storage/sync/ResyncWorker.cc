@@ -77,7 +77,90 @@ struct SyncCompareStats {
   }
 };
 
-enum class SyncDecision { Skip, Write, Fatal };
+enum class SyncDecision { Skip, Write, Recheck, Fatal };
+
+template <typename Meta>
+SyncDecision reportChecksumMismatch(const TargetPtr &target,
+                                    VersionedChainId vChainId,
+                                    const Meta &meta,
+                                    const Meta &remoteMeta,
+                                    SyncCompareStats &stats) {
+  auto suppressFatalEvent = ImportantEvent::reportAndSuppressFatalNoexcept(
+      ImportantEvent::Type::ReadChecksumMismatch,
+      "resync_worker",
+      [&](ImportantEvent &event) {
+        event.addField("operation", "resync_metadata_compare")
+            .addField("target_id", fmt::format("{}", target->targetId))
+            .addField("successor_target_id", fmt::format("{}", target->successor->targetInfo.targetId))
+            .addField("chain_id", vChainId.chainId.toUnderType())
+            .addField("chain_version", vChainId.chainVer.toUnderType())
+            .addField("chunk_id", fmt::format("{}", meta.chunkId))
+            .addField("expected_checksum", fmt::format("{}", meta.checksum))
+            .addField("actual_checksum", fmt::format("{}", remoteMeta.checksum))
+            .addMetricTag(monitor::TagKey::kTag, "resync_metadata_compare");
+      });
+  XLOGF(DFATAL, "chain {} checksum not equal, local {}, remote {}", vChainId, meta, remoteMeta);
+  ++stats.remoteFullSyncLightCount;
+  return SyncDecision::Fatal;
+}
+
+// A delete and recreate between the two scans can reuse the same ID and version.
+// Hold the source write lock while refreshing both views, including pending writes.
+CoTryTask<SyncDecision> recheckChecksum(Components &components,
+                                        TargetPtr &target,
+                                        const ChunkId &chunkId,
+                                        ChunkVer version,
+                                        const net::UserRequestOptions &options,
+                                        SyncCompareStats &stats) {
+  GetAllChunkMetadataReq req;
+  req.vChainId = target->vChainId;
+  req.targetId = target->successor->targetInfo.targetId;
+  req.ignoreTargetState = true;  // The successor is still SYNCING.
+  req.begin = chunkId;
+  req.pageSize = 1;
+  auto addresses = target->getSuccessorAddrs();
+  CO_RETURN_ON_ERROR(addresses);
+  const auto sourceId = target->targetId;
+  auto source = target->storageTarget;
+  target.reset();  // Do not pin the entire TargetMap while waiting for the lock or RPC.
+  folly::coro::Baton baton;
+  auto guard = source->lockChunk(baton, chunkId, "resync_checksum");
+  if (!guard.locked()) {
+    co_await guard.lock();
+  }
+
+  auto remote = co_await components.syncMessenger.getAllChunkMetadata(*addresses, req, &options);
+  CO_RETURN_ON_ERROR(remote);
+
+  auto current = components.targetMap.getByChainId(req.vChainId);
+  CO_RETURN_ON_ERROR(current);
+  target = std::move(*current);
+  if (target->targetId != sourceId || target->storageTarget != source || !target->successor ||
+      target->successor->targetInfo.targetId != req.targetId ||
+      target->successor->targetInfo.publicState != flat::PublicTargetState::SYNCING) {
+    co_return makeError(StorageClientCode::kRoutingVersionMismatch, "resync target changed during checksum recheck");
+  }
+
+  ChunkMetaVector local;
+  CO_RETURN_ON_ERROR(source->getAllMetadata(local, &chunkId, 1));
+  auto stillCommitted = [&](const ChunkMetaVector &page) {
+    return page.size() == 1 && page.front().chunkId == chunkId && page.front().chainVer == req.vChainId.chainVer &&
+           page.front().chunkState == ChunkState::COMMIT && page.front().updateVer == version &&
+           page.front().commitVer == version;
+  };
+  if (!remote->paginated) {
+    co_return makeError(StorageCode::kSyncSendStartFailed, "checksum recheck requires paginated metadata");
+  }
+  if (!stillCommitted(local) || !stillCommitted(remote->chunkMetaVec)) {
+    // Let a fresh sync decide whether to write or remove the chunk.
+    co_return makeError(StorageCode::kSyncSendStartFailed,
+                        fmt::format("chain {} chunk {} changed during checksum recheck", req.vChainId, chunkId));
+  }
+  if (local.front().checksum == remote->chunkMetaVec.front().checksum) {
+    co_return SyncDecision::Skip;
+  }
+  co_return reportChecksumMismatch(target, req.vChainId, local.front(), remote->chunkMetaVec.front(), stats);
+}
 
 template <typename Meta>
 SyncDecision compareSyncChunks(const TargetPtr &target,
@@ -116,23 +199,9 @@ SyncDecision compareSyncChunks(const TargetPtr &target,
     ++stats.remoteFullSyncHeavyCount;
   } else if (meta.checksum != remoteMeta.checksum) {
     if (meta.chainVer != vChainId.chainVer) {
-      auto suppressFatalEvent = ImportantEvent::reportAndSuppressFatalNoexcept(
-          ImportantEvent::Type::ReadChecksumMismatch,
-          "resync_worker",
-          [&](ImportantEvent &event) {
-            event.addField("operation", "resync_metadata_compare")
-                .addField("target_id", fmt::format("{}", target->targetId))
-                .addField("successor_target_id", fmt::format("{}", target->successor->targetInfo.targetId))
-                .addField("chain_id", vChainId.chainId.toUnderType())
-                .addField("chain_version", vChainId.chainVer.toUnderType())
-                .addField("chunk_id", fmt::format("{}", meta.chunkId))
-                .addField("expected_checksum", fmt::format("{}", meta.checksum))
-                .addField("actual_checksum", fmt::format("{}", remoteMeta.checksum))
-                .addMetricTag(monitor::TagKey::kTag, "resync_metadata_compare");
-          });
-      XLOGF(DFATAL, "chain {} checksum not equal, local {}, remote {}", vChainId, meta, remoteMeta);
-      ++stats.remoteFullSyncLightCount;
-      return SyncDecision::Fatal;
+      return reportChecksumMismatch(target, vChainId, meta, remoteMeta, stats);
+    } else if (meta.chunkState == ChunkState::COMMIT) {
+      return SyncDecision::Recheck;
     } else {
       needForward = false;
       ++stats.currentChainIsWritingCount;
@@ -417,7 +486,13 @@ CoTryTask<void> ResyncWorker::handlePagedSync(VersionedChainId vChainId, bool &r
           } else {
             auto &localMeta = local.entries[localIndex++];
             auto &remoteMeta = remote.entries[remoteIndex++];
-            const auto decision = compareSyncChunks(target, vChainId, localMeta, remoteMeta, heavyFullSync, stats);
+            auto decision = compareSyncChunks(target, vChainId, localMeta, remoteMeta, heavyFullSync, stats);
+            if (decision == SyncDecision::Recheck) {
+              auto rechecked =
+                  co_await recheckChecksum(components_, target, localMeta.chunkId, localMeta.updateVer, options, stats);
+              CO_RETURN_ON_ERROR(rechecked);
+              decision = *rechecked;
+            }
             if (decision == SyncDecision::Fatal) {
               CO_RETURN_ON_ERROR(checkTarget());
               OfflineTargetReq offlineReq;
@@ -668,6 +743,14 @@ CoTryTask<void> ResyncWorker::handleLegacySync(VersionedChainId vChainId, bool &
     auto &meta = it->second;
 
     auto decision = compareSyncChunks(target, vChainId, meta, remoteMeta, heavyFullSync, stats);
+    if (decision == SyncDecision::Recheck) {
+      auto rechecked = co_await recheckChecksum(components_, target, meta.chunkId, meta.updateVer, options, stats);
+      if (!rechecked) {
+        recordGuard.reportWithCode(rechecked.error().code());
+        CO_RETURN_ERROR(rechecked);
+      }
+      decision = *rechecked;
+    }
     if (decision == SyncDecision::Fatal) {
       hasFatalEvents = true;
       break;
