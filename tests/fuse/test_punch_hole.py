@@ -102,6 +102,22 @@ def test_unaligned_removes_nothing(test_dir, chunk_size, batch_chunks):
     check_file(path, num_chunks, chunk_size, set())
 
 
+def test_directory_rejected(test_dir):
+    fd = os.open(test_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for ranges in ([], [(0, 0)]):
+            try:
+                punch_hole(fd, ranges)
+                raise AssertionError("expected EISDIR")
+            except OSError as e:
+                assert e.errno == errno.EISDIR, e
+    finally:
+        os.close(fd)
+    # The daemon must still serve the mount.
+    os.stat(test_dir)
+    os.listdir(test_dir)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("test_dir")
@@ -117,4 +133,5 @@ if __name__ == "__main__":
     assert chunk_size <= 1 << 20, f"use a small chunk size, got {chunk_size}"
     test_multi_round(args.test_dir, chunk_size, args.batch_chunks)
     test_unaligned_removes_nothing(args.test_dir, chunk_size, args.batch_chunks)
+    test_directory_rejected(args.test_dir)
     print("punch hole tests passed")
