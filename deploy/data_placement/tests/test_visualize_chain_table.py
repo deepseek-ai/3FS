@@ -114,6 +114,17 @@ def test_check_alignment():
   assert check_alignment([cr])[0] is False
 
 
+@pytest.mark.parametrize("invalid", ["15006-15001", "15001-", "999999-1000000"])
+def test_batch_rejects_one_invalid_range_among_valid_nodes(invalid):
+  with pytest.raises(ValueError, match=invalid):
+    parse_batch(f"10001-10006,{invalid}:200:600", ["CR", "EC"])
+
+
+def test_batch_accepts_mixed_singletons_and_ranges():
+  batch = parse_batch("15001, 10001-10002, 10003-10003:200", ["CR"])
+  assert batch.node_ids == [10001, 10002, 10003, 15001]
+
+
 def test_parse_batch_and_labels():
   b = parse_batch("10081-10084,15001-15002:200:600", ["CR", "EC"])
   assert b.node_ids == [10081, 10082, 10083, 10084, 15001, 15002]
