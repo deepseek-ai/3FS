@@ -528,6 +528,49 @@ TEST_F(TestPagedResync, RepairsAbortedOverwriteAndDeletionAcrossPages) {
   ASSERT_NO_FATAL_FAILURE(expectDestination(expected, {0}));
 }
 
+class TestCommittedChecksumMismatch : public TestPagedResync, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(TestCommittedChecksumMismatch, PersistentMismatchDoesNotCompleteSync) {
+  if (folly::kIsDebug) {
+    GTEST_SKIP() << "The confirmed mismatch logs DFATAL, which aborts debug builds";
+  }
+  ASSERT_TRUE(config_.set_enable_paged_sync(GetParam()));
+  ASSERT_NO_FATAL_FAILURE(put(0, 1, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, 1, 0x22, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+
+  ASSERT_ERROR(runSync(), StorageCode::kSyncSendStartFailed);
+  ASSERT_TRUE(TargetMapHelper::checkLocalTargetState(*storageServers_.back(), flat::LocalTargetState::OFFLINE));
+}
+
+INSTANTIATE_TEST_SUITE_P(LegacyAndPaged, TestCommittedChecksumMismatch, ::testing::Bool());
+
+TEST_F(TestPagedResync, RecreatedChunkBetweenScansDoesNotOfflineDestination) {
+  // The destination page covers the entire range. With one committed chunk per source
+  // page, the repair of ID 2 blocks after the remote scan but before the local scan of ID 1.
+  ASSERT_NO_FATAL_FAILURE(put(0, 2, 0x33));
+  ASSERT_NO_FATAL_FAILURE(put(0, 1, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, 1, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+
+  folly::coro::Baton baton;
+  auto source = target(0)->storageTarget;
+  std::optional<CoLockManager<>::Guard> lock(source->lockChunk(baton, ChunkId{1, 2}, "resync-recreate-test"));
+  ASSERT_TRUE(lock->locked());
+  auto syncing = std::async(std::launch::async, [&] { return runSync(); });
+  auto releaseLock = folly::makeGuard([&] { lock.reset(); });
+  ASSERT_TRUE(waitForRemaining(1));
+
+  // Both replicas now agree on the new version 1. The buffered remote entry still has the old CRC.
+  for (auto node : {1, 0}) {
+    ASSERT_NO_FATAL_FAILURE(put(node, 1, 0, ChainVer{3}, ChunkVer{2}, true, UpdateType::REMOVE));
+    ASSERT_NO_FATAL_FAILURE(put(node, 1, 0x22, ChainVer{3}));
+  }
+  lock.reset();
+  ASSERT_OK(syncing.get());
+  ASSERT_NO_FATAL_FAILURE(expectDestination({{1, 0x22}, {2, 0x33}}));
+}
+
 TEST_F(TestPagedResync, SourceWritingVersionExplainsDestinationAlreadyCommitted) {
   // A downstream replica may commit the current-chain write before the source receives its reply and commits.
   // Comparing only the source's committed metadata would incorrectly report a higher destination chain version.
