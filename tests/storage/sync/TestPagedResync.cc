@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <folly/ScopeGuard.h>
+#include <functional>
 #include <future>
 #include <initializer_list>
 #include <map>
@@ -551,6 +553,210 @@ TEST_F(TestPagedResync, SourceWritingVersionExplainsDestinationAlreadyCommitted)
   ASSERT_EQ(destinationMeta->commitVer, ChunkVer{2});
 }
 
+// Expose the old methods on the wire so that a real syncScan RPC returns kInvalidMethodID.
+SERDE_SERVICE_2(LegacyResyncSerde, StorageSerde, StorageSerde<>::kServiceID) {
+  static constexpr auto kAdminMethodIds = std::array<uint16_t, 2>{8, 9};
+  static constexpr auto kReadonlyMethodIds = std::array<uint16_t, 1>{12};
+  SERDE_SERVICE_METHOD(syncStart, 8, SyncStartReq, TargetSyncInfo);
+  SERDE_SERVICE_METHOD(syncDone, 9, SyncDoneReq, SyncDoneRsp);
+  SERDE_SERVICE_METHOD(queryChunk, 12, QueryChunkReq, QueryChunkRsp);
+};
+
+class LegacyResyncService : public serde::ServiceWrapper<LegacyResyncService, LegacyResyncSerde> {
+ public:
+  explicit LegacyResyncService(StorageOperator &op)
+      : storage_(op) {}
+
+  CoTryTask<TargetSyncInfo> syncStart(serde::CallContext &ctx, const SyncStartReq &req) {
+    ++snapshotCount;
+    auto result = co_await storage_.syncStart(ctx, req);
+    if (result && afterSnapshot) afterSnapshot();
+    co_return result;
+  }
+
+  CoTryTask<SyncDoneRsp> syncDone(serde::CallContext &ctx, const SyncDoneReq &req) {
+    return storage_.syncDone(req, &ctx);
+  }
+
+  CoTryTask<QueryChunkRsp> queryChunk(serde::CallContext &, const QueryChunkReq &req) {
+    ++queryCount;
+    auto result = co_await storage_.queryChunk(req);
+    if (result && editReply) editReply(*result);
+    co_return result;
+  }
+
+  std::atomic<unsigned> snapshotCount{0};
+  std::atomic<unsigned> queryCount{0};
+  std::function<void()> afterSnapshot;
+  std::function<void(QueryChunkRsp &)> editReply;
+
+ private:
+  StorageOperator &storage_;
+};
+
+class TestLegacyResyncRecheck : public TestPagedResync {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(TestPagedResync::SetUp());
+    ASSERT_TRUE(config_.set_enable_rdma_pull(false));
+    auto &destination = *storageServers_.back();
+    legacy = std::make_shared<LegacyResyncService>(StorageServerHelper::components(destination).storageOperator);
+    serverConfig_.set_groups_length(1);
+    server_ = std::make_unique<net::Server>(serverConfig_);
+    ASSERT_OK(server_->setup());
+    ASSERT_OK(server_->addSerdeService(legacy));
+    ASSERT_OK(server_->start());
+    ASSERT_TRUE(updateRoutingInfo([&](auto &routing) {
+      routing.nodes.at(destination.appInfo().nodeId).app.serviceGroups = server_->getServiceGroupInfos();
+    }));
+  }
+
+  void TearDown() override {
+    server_.reset();
+    TestPagedResync::TearDown();
+  }
+
+  std::shared_ptr<LegacyResyncService> legacy;
+
+ private:
+  net::Server::Config serverConfig_;
+  std::unique_ptr<net::Server> server_;
+};
+
+TEST_F(TestLegacyResyncRecheck, PagedFallbackQueriesOnlyRecheckCandidates) {
+  for (uint64_t id = 1; id <= 5; ++id) {
+    ASSERT_NO_FATAL_FAILURE(put(0, id, 0x11, ChainVer{3}));
+    ASSERT_NO_FATAL_FAILURE(put(1, id, 0x22, ChainVer{3}));
+  }
+  // This already-matching chunk needs neither a recheck nor a forward.
+  ASSERT_NO_FATAL_FAILURE(put(0, 6, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, 6, 0x11, ChainVer{3}));
+  legacy->afterSnapshot = [&] {
+    for (uint64_t id = 1; id <= 5; ++id) {
+      ASSERT_NO_FATAL_FAILURE(put(1, id, 0x11, ChainVer{3}));
+    }
+  };
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+  ASSERT_OK(runSync());
+  EXPECT_EQ(legacy->snapshotCount.load(), 1u);
+  EXPECT_EQ(legacy->queryCount.load(), 5u);
+  EXPECT_EQ(target(1)->localState, flat::LocalTargetState::UPTODATE);
+}
+
+TEST_F(TestLegacyResyncRecheck, DisabledPagingChecksLiveMetadataAndPropagatesErrors) {
+  ASSERT_TRUE(config_.set_enable_paged_sync(false));
+  ASSERT_NO_FATAL_FAILURE(put(0, 1, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, 1, 0x22, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+  ASSERT_ERROR(runSync(), StorageCode::kChecksumMismatch);
+
+  legacy->editReply = [](auto &reply) { reply.meta = makeError(StorageCode::kChunkMetadataGetError); };
+  ASSERT_ERROR(runSync(), StorageCode::kChunkMetadataGetError);
+
+  // queryChunk accepts a chain ID alone. A miss on a different version cannot establish absence.
+  legacy->editReply = [](auto &reply) {
+    ++reply.target.vChainId.chainVer.toUnderType();
+    reply.meta = makeError(StorageCode::kChunkMetadataNotFound);
+  };
+  ASSERT_ERROR(runSync(), StorageClientCode::kRoutingVersionMismatch);
+
+  // Delete the committed replica and leave only a pending recreate after the full snapshot.
+  legacy->editReply = {};
+  legacy->afterSnapshot = [&] {
+    ASSERT_NO_FATAL_FAILURE(put(1, 1, 0, ChainVer{3}, ChunkVer{2}, true, UpdateType::REMOVE));
+    ASSERT_NO_FATAL_FAILURE(put(1, 1, 0x33, ChainVer{3}, ChunkVer{1}, false));
+  };
+  ASSERT_ERROR(runSync(), StorageCode::kSyncSendStartFailed);
+  ASSERT_ERROR(target(1)->storageTarget->queryChunk(ChunkId{1, 1}), StorageCode::kChunkMetadataNotFound);
+  auto writing = target(1)->storageTarget->uncommitted();
+  ASSERT_OK(writing);
+  EXPECT_EQ(*writing, (std::vector<ChunkId>{ChunkId{1, 1}}));
+  EXPECT_EQ(legacy->queryCount.load(), 4u);
+  EXPECT_EQ(target(1)->localState, flat::LocalTargetState::ONLINE);
+}
+
+TEST_F(TestLegacyResyncRecheck, EmptyIdFailsWithoutRepeatingSnapshot) {
+  const ChunkId empty{std::string_view{}};
+  ASSERT_NO_FATAL_FAILURE(put(0, empty, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, empty, 0x22, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+  ASSERT_ERROR(runSync(), StorageCode::kSyncSendStartFailed);
+  EXPECT_EQ(legacy->snapshotCount.load(), 1u);
+  EXPECT_EQ(legacy->queryCount.load(), 0u);
+  EXPECT_EQ(target(1)->localState, flat::LocalTargetState::ONLINE);
+}
+
+TEST_F(TestPagedResync, RechecksEmptyAndPrefixIdsInBothEncodings) {
+  const auto id = [](std::initializer_list<uint8_t> bytes) { return ChunkId(std::string(bytes.begin(), bytes.end())); };
+  // Each prefix is immediately followed by its smallest extension in scan order.
+  const std::vector<ChunkId> ids{id({}), id({0x80}), id({0x80, 0}), id({0x7f}), id({0x7f, 0xff})};
+  for (const auto &chunk : ids) {
+    ASSERT_NO_FATAL_FAILURE(put(0, chunk, 0x11, ChainVer{3}));
+    ASSERT_NO_FATAL_FAILURE(put(1, chunk, 0x11, ChainVer{3}));
+  }
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+  for (const auto &chunk : ids) {
+    SCOPED_TRACE(fmt::format("chunk {}", chunk));
+    ASSERT_NO_FATAL_FAILURE(put(1, chunk, 0x22, ChainVer{3}));
+    ASSERT_ERROR(runSync(), StorageCode::kChecksumMismatch);
+    EXPECT_EQ(target(1)->localState, flat::LocalTargetState::ONLINE);
+    ASSERT_NO_FATAL_FAILURE(put(1, chunk, 0x11, ChainVer{3}));
+  }
+  ASSERT_OK(runSync());
+}
+
+TEST_F(TestPagedResync, CommittedChecksumMismatchKeepsDestinationSyncing) {
+  ASSERT_NO_FATAL_FAILURE(put(0, 1, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, 1, 0x22, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+
+  for (bool paged : {false, true}) {
+    SCOPED_TRACE(paged ? "paged" : "legacy");
+    ASSERT_TRUE(config_.set_enable_paged_sync(paged));
+    ASSERT_TRUE(config_.set_enable_rdma_pull(!paged));
+    ASSERT_ERROR(runSync(), StorageCode::kChecksumMismatch);
+    ASSERT_TRUE(TargetMapHelper::checkLocalTargetState(*storageServers_.back(), flat::LocalTargetState::ONLINE));
+    EXPECT_EQ(target(1)->publicState, flat::PublicTargetState::SYNCING);
+  }
+}
+
+TEST_F(TestPagedResync, RecreatedChunkMatchesAfterRemotePageWasScanned) {
+  ASSERT_NO_FATAL_FAILURE(put(0, 3, 0x33));
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+  const ChunkId id{1, 1};
+  std::vector<uint8_t> data(kDataSize, 0x11);
+  ASSERT_OK(writeToChunk(firstChainId_, id, data).lengthInfo);
+  auto original = target(1)->storageTarget->queryChunk(id);
+  ASSERT_OK(original);
+  ASSERT_EQ(original->chainVer, ChainVer{3});
+  ASSERT_EQ(original->commitVer, ChunkVer{1});
+
+  // The remote page contains chunk 1. The source scans in descending ID order, one chunk per
+  // subpage. Pause its repair of chunk 3 before it can collect the second subpage containing chunk 1.
+  folly::coro::Baton baton;
+  std::optional lock(target(0)->storageTarget->lockChunk(baton, ChunkId{1, 3}, "hold first subpage repair"));
+  ASSERT_TRUE(lock->locked());
+  auto syncing = std::async(std::launch::async, [&] { return runSync(); });
+  auto releaseLock = folly::makeGuard([&] { lock.reset(); });
+  ASSERT_TRUE(waitForRemaining(1));
+
+  auto remove = storageClient_->createRemoveOp(firstChainId_, id, ChunkId{1, 2}, 1);
+  folly::coro::blockingWait(storageClient_->removeChunks(std::span(&remove, 1), flat::UserInfo{}));
+  ASSERT_OK(remove.result.statusCode);
+  ASSERT_EQ(remove.result.numChunksRemoved, 1);
+  std::fill(data.begin(), data.end(), 0x22);
+  ASSERT_OK(writeToChunk(firstChainId_, id, data).lengthInfo);
+  auto recreated = target(0)->storageTarget->queryChunk(id);
+  ASSERT_OK(recreated);
+  ASSERT_EQ(recreated->chainVer, original->chainVer);
+  ASSERT_EQ(recreated->commitVer, original->commitVer);
+  ASSERT_NE(recreated->checksum(), original->checksum());
+
+  lock.reset();
+  ASSERT_OK(syncing.get());
+  ASSERT_NO_FATAL_FAILURE(expectDestination({{1, 0x22}, {3, 0x33}}));
+}
+
 TEST_F(TestPagedResync, MixedEncodingPagesRepairAndRemoveWithSourceWritingOverlay) {
   const auto id = [](std::initializer_list<uint8_t> bytes) { return ChunkId(std::string(bytes.begin(), bytes.end())); };
   const auto first = id({0x80, 'a'});
@@ -677,6 +883,24 @@ class TestPagedResyncTwoChains : public TestPagedResync {
  protected:
   TestPagedResyncTwoChains()
       : TestPagedResync(2) {}
+
+  void checkRechecksReleaseOfflineTarget(bool paged);
+
+  void offlineOtherTarget(std::weak_ptr<StorageTarget> &storage) {
+    auto &targetMap = TargetMapHelper::targetMap(*storageServers_.front());
+    auto other = targetMap.getByChainId(VersionedChainId{chainIds_.at(1)}, true);
+    ASSERT_OK(other);
+    storage = (*other)->storageTarget;
+    ASSERT_OK(targetMap.offlineTarget((*other)->targetId));
+  }
+
+  bool waitUntilReleased(const std::weak_ptr<StorageTarget> &storage) {
+    const auto deadline = RelativeTime::now() + 10_s;
+    while (!storage.expired() && RelativeTime::now() < deadline) {
+      std::this_thread::sleep_for(10_ms);
+    }
+    return storage.expired();
+  }
 };
 
 TEST_F(TestPagedResyncTwoChains, RepairDoesNotPinOtherOfflineTargets) {
@@ -697,17 +921,6 @@ TEST_F(TestPagedResyncTwoChains, RepairDoesNotPinOtherOfflineTargets) {
     ASSERT_TRUE(locks[i]->locked());
   }
 
-  // Another target on the source node, unrelated to the chain being repaired.
-  auto &targetMap = TargetMapHelper::targetMap(*storageServers_.front());
-  TargetId otherTargetId;
-  std::weak_ptr<StorageTarget> otherStorage;
-  {
-    auto other = targetMap.getByChainId(VersionedChainId{chainIds_.at(1)}, true);
-    ASSERT_OK(other);
-    otherTargetId = (*other)->targetId;
-    otherStorage = (*other)->storageTarget;
-  }
-
   auto syncing = std::async(std::launch::async, [&] { return runSync(); });
   auto releaseLocks = folly::makeGuard([&] {
     for (auto &lock : locks) {
@@ -716,21 +929,71 @@ TEST_F(TestPagedResyncTwoChains, RepairDoesNotPinOtherOfflineTargets) {
   });
 
   ASSERT_TRUE(waitForRemaining(4));
-  ASSERT_OK(targetMap.offlineTarget(otherTargetId));
+  std::weak_ptr<StorageTarget> otherStorage;
+  ASSERT_NO_FATAL_FAILURE(offlineOtherTarget(otherStorage));
   // The blocked batch may still hold a snapshot taken before the offline transition; the next batch must not.
   locks[0].reset();
   ASSERT_TRUE(waitForRemaining(2));
 
   // Once released, the offline target can be reloaded while the resync is still forwarding.
-  const auto deadline = RelativeTime::now() + 10_s;
-  while (!otherStorage.expired() && RelativeTime::now() < deadline) {
-    std::this_thread::sleep_for(10_ms);
-  }
-  ASSERT_TRUE(otherStorage.expired());
+  ASSERT_TRUE(waitUntilReleased(otherStorage));
 
   locks[1].reset();
   ASSERT_OK(syncing.get());
   ASSERT_TRUE(waitForRemaining(0));
+}
+
+void TestPagedResyncTwoChains::checkRechecksReleaseOfflineTarget(bool paged) {
+  ASSERT_TRUE(config_.set_enable_paged_sync(paged));
+  ASSERT_TRUE(config_.set_metadata_page_size(16));
+  for (uint64_t id : {1, 2}) {
+    ASSERT_NO_FATAL_FAILURE(put(0, id, 0x11, ChainVer{3}));
+    ASSERT_NO_FATAL_FAILURE(put(1, id, 0x22, ChainVer{3}));
+  }
+  ASSERT_NO_FATAL_FAILURE(beginSync());
+
+  // Both the full syncStart dump and syncScan return these legacy-encoded IDs in descending order.
+  const ChunkId first{1, 2}, second{1, 1};
+  auto source = target(0)->storageTarget;
+  const std::map<ChunkId, bool> readers{{first, true}, {second, true}};
+  auto locks = folly::coro::blockingWait(source->lockChunks(readers, "hold checksum rechecks"));
+
+  // A shared try-lock succeeds until an exclusive recheck is queued ahead of it.
+  auto waitForRecheck = [&](const ChunkId &id) {
+    const auto deadline = RelativeTime::now() + 10_s;
+    do {
+      folly::coro::Baton baton;
+      auto probe = source->tryLockChunkShared(baton, id, "probe queued checksum recheck");
+      if (!probe.locked()) {
+        return true;
+      }
+      std::this_thread::sleep_for(10_ms);
+    } while (RelativeTime::now() < deadline);
+    return false;
+  };
+  auto syncing = std::async(std::launch::async, [&] { return runSync(); });
+  auto releaseLocks = folly::makeGuard([&] { locks.second.clear(); });
+
+  ASSERT_TRUE(waitForRecheck(first));
+  // The worker has collected both mismatches. Make the live replicas agree before each locked reread.
+  ASSERT_NO_FATAL_FAILURE(put(1, first, 0x11, ChainVer{3}));
+  ASSERT_NO_FATAL_FAILURE(put(1, second, 0x11, ChainVer{3}));
+  std::weak_ptr<StorageTarget> otherStorage;
+  ASSERT_NO_FATAL_FAILURE(offlineOtherTarget(otherStorage));
+  locks.second.pop_back();  // lockChunks returned guards in ascending ID order.
+
+  ASSERT_TRUE(waitForRecheck(second));
+  ASSERT_TRUE(waitUntilReleased(otherStorage));
+  locks.second.clear();
+  ASSERT_OK(syncing.get());
+}
+
+TEST_F(TestPagedResyncTwoChains, SamePageChecksumRechecksReleaseOfflineTarget) {
+  checkRechecksReleaseOfflineTarget(/*paged=*/true);
+}
+
+TEST_F(TestPagedResyncTwoChains, LegacyChecksumRechecksReleaseOfflineTarget) {
+  checkRechecksReleaseOfflineTarget(/*paged=*/false);
 }
 
 }  // namespace

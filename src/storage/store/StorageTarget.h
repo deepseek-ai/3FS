@@ -75,6 +75,11 @@ class StorageTarget : public enable_shared_from_this<StorageTarget> {
     return chunkLocks_.lock(baton, chunk.data(), tag);
   }
 
+  // try lock chunk shared.
+  auto tryLockChunkShared(folly::coro::Baton &baton, const ChunkId &chunk, const std::string &tag) {
+    return chunkLocks_.tryLockShared(baton, chunk.data(), tag);
+  }
+
   // lock a batch of chunks.
   CoTask<std::pair<std::unique_ptr<folly::coro::Baton[]>, std::vector<CoLockManager<>::Guard>>> lockChunks(
       const std::set<ChunkId> &chunkIds,

@@ -75,6 +75,11 @@ class ResyncWorker {
                           UpdateType updateType);
 
  private:
+  enum class RecheckMethod { SyncScan, ProbeSyncScan, QueryChunk };
+  CoTryTask<void> recheckChunk(TargetPtr &target, const ChunkId &chunkId, RecheckMethod &method);
+  CoTryTask<std::optional<SyncChunkMeta>> fetchRecheckMetadata(const Target &target,
+                                                               const ChunkId &chunkId,
+                                                               RecheckMethod &method);
   CoTryTask<void> forwardOnce(const TargetPtr &target,
                               const ClientId &clientId,
                               ChunkId chunkId,
