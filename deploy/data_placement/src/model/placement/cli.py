@@ -39,7 +39,8 @@ def build_parser():
   common = parser.add_argument_group("Placement and search options")
   common.add_argument("-type", "--chain_table_type", required=True, choices=["CR", "EC"],
                       help="Chain replication (CR) or erasure coding (EC)")
-  common.add_argument("-j", "--solver_threads", type=int, default=psutil.cpu_count(logical=False)//2, help="Number of solver threads")
+  common.add_argument("-j", "--solver_threads", type=int, default=max(1, (psutil.cpu_count(logical=False) or 1) // 2),
+                      help="Number of solver threads")
   common.add_argument(
     "-par", "--parallel_windows", type=int, default=1,
     help="Solve N relaxation windows concurrently and keep the tightest feasible one. "
