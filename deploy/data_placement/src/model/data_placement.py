@@ -226,7 +226,7 @@ class DataPlacementModel(object):
         outcome = "infeasible" if isinstance(ex, InfeasibleModel) else "timeout"
         self.run_trace.append(dict(lb=lb, ub=ub, outcome=outcome, seconds=time.monotonic() - window_start))
         logger.error(f"cannot find solution for current params: {ex}")
-        if solver == "auto" and (isinstance(ex, InfeasibleModel) or loop + 1 == num_loops):
+        if loop + 1 == num_loops or (solver == "auto" and isinstance(ex, InfeasibleModel)):
           raise
         if auto_relax and not self.quadratic_obj:
           self.relax_lb, self.relax_ub = self._relax_window(init_relax_lb, init_relax_ub, loop+1, self.remove_lb)
