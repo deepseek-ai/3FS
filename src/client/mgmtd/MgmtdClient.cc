@@ -669,8 +669,27 @@ struct MgmtdClient::Impl {
         });
     for (;;) {
       auto item = co_await workItems_.dequeue();
-      auto exitTag = co_await std::visit(handler, item->variant);
-      if (exitTag) {
+      auto exitTag = co_await folly::coro::co_awaitTry(std::visit(handler, item->variant));
+      if (exitTag.hasException()) {
+        // Fail this item instead of ending the actor: an ended actor breaks the waiter's promise and leaves later
+        // work items, including the ExitWorkItem that stop() waits for, unhandled. This includes OperationCancelled:
+        // the actor itself has no cancellation token, so it can only come from the item.
+        auto msg = exitTag.exception().what().toStdString();
+        std::visit(
+            [&](auto &wi) {
+              if (wi.promise) {
+                wi.promise->setValue(makeError(StatusCode::kUnknown, msg));
+              }
+            },
+            item->variant);
+        XLOGF(ERR, "MgmtdClient: work item failed with exception: {}", msg);
+        // stop() has its answer now and will not send another ExitWorkItem.
+        if (std::holds_alternative<ExitWorkItem>(item->variant)) {
+          break;
+        }
+        continue;
+      }
+      if (*exitTag) {
         break;
       }
     }
