@@ -3713,18 +3713,23 @@ CoTask<void> AsyncFuse::handleIoctl(fuse_req_t req,
         fuse_reply_err(req, EROFS);
         break;
       }
-      auto newParent = InodeId(((hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)in_buf)->ino);
+      // This is the st_ino of the parent, and the mount root's is not its InodeId.
+      auto newParent = real_ino(((hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)in_buf)->ino);
       const char *name = ((hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg *)in_buf)->str;
       // str is not guaranteed to be NUL terminated within the struct
-      auto nameLen = strnlen(name, sizeof(hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg::str));
-      auto res = co_await withRequestInfo(
-          req,
-          d.metaClient->hardLink(userInfo, ino, std::nullopt, newParent, Path(std::string(name, nameLen)), false));
+      auto linkName = Path(getCString(name, sizeof(hf3fs::lib::fuse::Hf3fsIoctlHardlinkArg::str)));
+      auto res =
+          co_await withRequestInfo(req,
+                                   d.metaClient->hardLink(userInfo, ino, std::nullopt, newParent, linkName, false));
       if (res.hasError()) {
         handle_error(req, res);
-      } else {
-        fuse_reply_ioctl(req, 0, nullptr, 0);
+        co_return;
       }
+      // Drop a cached negative dentry before replying, so the next lookup sees the link.
+      d.notifier.add([newParent, linkName, req]() {
+        notify_inval_entry(newParent, linkName.string());
+        fuse_reply_ioctl(req, 0, nullptr, 0);
+      });
       break;
     }
     case hf3fs::lib::fuse::HF3FS_IOC_PUNCH_HOLE: {

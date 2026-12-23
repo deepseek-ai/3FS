@@ -753,6 +753,8 @@ if [[ -v TEST_FUSE_SUDO ]]; then
     date && echo "### test ioctl"
     sudo rm -rf ${MOUNT1}/trash/`id -un`/*
     python3 ${SCRIPT_DIR}/test_ioctl.py ${MOUNT1} ${MOUNT1}/test/ioctl
+    # links into the mount root, which only root can write
+    sudo python3 ${SCRIPT_DIR}/test_hardlink_ioctl.py ${MOUNT1} ${MOUNT1}/test/hardlink_ioctl
 
     date && echo "### test trash_cli"
     python3 ${SCRIPT_DIR}/test_trash_cli.py ${BINARY} ${MOUNT1}
