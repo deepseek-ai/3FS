@@ -5,6 +5,7 @@
 #include <folly/experimental/coro/Baton.h>
 #include <folly/experimental/coro/BlockingWait.h>
 #include <folly/experimental/coro/Collect.h>
+#include <folly/experimental/coro/Invoke.h>
 #include <folly/experimental/coro/Sleep.h>
 #include <folly/logging/xlog.h>
 #include <mutex>
@@ -110,7 +111,8 @@ class PriorityCoroutinePool {
         XLOGF(DBG, "a coroutine in pool {} exits on sentinel", fmt::ptr(this));
         break;
       }
-      auto handlerResult = co_await co_awaitTry(handler_(std::move(**result)));
+      // co_invoke because a handler that is not itself a coroutine can throw before there is a task to await
+      auto handlerResult = co_await co_awaitTry(folly::coro::co_invoke(std::ref(handler_), std::move(**result)));
       consumer.complete();
       if (UNLIKELY(handlerResult.hasException())) {
         // keep the worker alive: losing it silently would desync coroutinesNum_ from the real

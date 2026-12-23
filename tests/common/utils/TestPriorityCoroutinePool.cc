@@ -4,6 +4,7 @@
 #include <folly/experimental/coro/Baton.h>
 #include <folly/experimental/coro/BlockingWait.h>
 #include <folly/experimental/coro/Sleep.h>
+#include <folly/synchronization/Baton.h>
 #include <thread>
 #include <vector>
 
@@ -258,6 +259,34 @@ TEST(TestPriorityCoroutinePool, SetCoroutinesNumDirectly) {
   block.post();
   pool.stopAndJoin();
 }
+
+#ifdef NDEBUG
+// Release only: the pool logs a handler exception at DFATAL, which aborts debug builds.
+TEST(TestPriorityCoroutinePool, HandlerThrowsBeforeTask) {
+  CPUExecutorGroup exec(4, "test");
+  PriorityCoroutinePool<Job>::Config config;
+  config.set_coroutines_num(1);
+  PriorityCoroutinePool<Job> pool(config);
+
+  folly::Baton<> done;
+  auto task = [&]() -> CoTask<void> {
+    done.post();
+    co_return;
+  };
+  ASSERT_OK(pool.start(
+      [&](Job job) {
+        if (job.v == 0) {
+          throw std::runtime_error("injected");
+        }
+        return task();
+      },
+      exec));
+
+  pool.enqueue(Job{0}, folly::Executor::MID_PRI);
+  pool.enqueue(Job{1}, folly::Executor::MID_PRI);
+  ASSERT_TRUE(done.try_wait_for(std::chrono::seconds(10))) << "the job is not processed: the worker has exited";
+}
+#endif
 
 }  // namespace
 }  // namespace hf3fs::test

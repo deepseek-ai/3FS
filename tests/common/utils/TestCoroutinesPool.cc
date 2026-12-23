@@ -85,5 +85,62 @@ TEST(TestCoroutinesPool, WorkStealingSurvivesIdle) {
   ASSERT_EQ(sum, n) << "jobs are not processed: idle workers have exited";
 }
 
+#ifdef NDEBUG
+// Release only: the pool logs a handler exception at DFATAL, which aborts debug builds.
+TEST(TestCoroutinesPool, HandlerThrows) {
+  enum class Job { Normal, ThrowInTask, ThrowBeforeTask };
+
+  folly::CPUThreadPoolExecutor executor(4);
+
+  std::atomic<int> thrown = 0;
+  std::atomic<int> done = 0;
+
+  CoroutinesPool<Job>::Config config;
+  config.set_coroutines_num(2);
+  CoroutinesPool<Job> pool(config, &executor);
+
+  SCOPE_EXIT { pool.stopAndJoin(); };
+
+  auto task = [&](Job job) -> CoTask<void> {
+    if (job == Job::ThrowInTask) {
+      ++thrown;
+      throw std::runtime_error("injected");
+    }
+    ++done;
+    co_return;
+  };
+  pool.start([&](Job job) {
+    if (job == Job::ThrowBeforeTask) {
+      ++thrown;
+      throw std::runtime_error("injected");
+    }
+    return task(job);
+  });
+
+  // poll with a deadline, so the test fails instead of hanging if the workers have exited.
+  auto waitFor = [](const std::atomic<int> &value, int expected) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (value.load() < expected && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  };
+
+  // one failing job of each kind per worker, then normal jobs.
+  for (auto i = 0; i < 2; ++i) {
+    pool.enqueueSync(Job::ThrowInTask);
+    pool.enqueueSync(Job::ThrowBeforeTask);
+  }
+  waitFor(thrown, 4);
+  ASSERT_EQ(thrown, 4) << "jobs are not processed: workers have exited";
+
+  int n = 64;
+  for (auto i = 0; i < n; ++i) {
+    pool.enqueueSync(Job::Normal);
+  }
+  waitFor(done, n);
+  ASSERT_EQ(done, n) << "jobs are not processed: workers have exited";
+}
+#endif
+
 }  // namespace
 }  // namespace hf3fs::test
