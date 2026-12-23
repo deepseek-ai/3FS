@@ -419,7 +419,13 @@ pub async fn disk_alerts(
 // ---------------------------------------------------------------------------
 
 /// Build one [`ClusterOverview`] (dashboard row) from the cached state.
-fn cluster_overview(cluster: &ClusterInfo, entry: Option<&CachedClusterData>) -> ClusterOverview {
+///
+/// Shared with [`super::metrics`] so the Prometheus exposition uses the same
+/// counts as `GET /api/v1/clusters` and never issues live mgmtd RPCs.
+pub(crate) fn cluster_overview(
+    cluster: &ClusterInfo,
+    entry: Option<&CachedClusterData>,
+) -> ClusterOverview {
     let Some(entry) = entry else {
         return empty_overview(cluster);
     };

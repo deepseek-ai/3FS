@@ -1,6 +1,6 @@
 # 3FS WebUI
 
-`hf3fs-webui` provides an HTTP management UI for 3FS clusters. It talks to mgmtd and cluster nodes over HTTP RPC, so the WebUI host needs neither an RDMA device nor FoundationDB. Open `/api-docs/` for the API reference or `/api-docs/openapi.json` for the OpenAPI document.
+`hf3fs-webui` provides an HTTP management UI for 3FS clusters. It talks to mgmtd and cluster nodes over HTTP RPC, so the WebUI host needs neither an RDMA device nor FoundationDB. Open `/api-docs/` for the API reference or `/api-docs/openapi.json` for the OpenAPI document. Operators can scrape cached cluster health from `GET /api/v1/metrics` in Prometheus text exposition format.
 
 ## Build and run
 
@@ -44,3 +44,25 @@ Set `refresh_interval_secs` to control the refresh interval (default 3 seconds).
 **Protect the WebUI.** When `[auth.sso]` is absent or `enabled = false`, pages and management actions are public. Bind to `127.0.0.1:8080` behind an authenticated reverse proxy or enable OIDC single sign-on with a provider such as Logto. Register the exact `redirect_uri`, including any base path before `/callback`.
 
 Prefer `HF3FS_WEBUI_SSO_CLIENT_SECRET` over `client_secret` and `HF3FS_WEBUI_API_TOKENS` over `api_tokens` in `[auth]` to keep those secrets out of `config.toml`. With SSO disabled, the comma-separated API tokens protect only `/api/*` requests using `Authorization: Bearer <token>`. Restart the WebUI after changing authentication settings.
+
+## Prometheus metrics
+
+`GET /api/v1/metrics` exposes cached 3FS cluster health in [Prometheus text exposition format 0.0.4](https://prometheus.io/docs/instrumenting/exposition_formats/). The handler is mounted on the same `/api/v1` router as the JSON API, so it uses the same authentication (SSO session cookie or `Authorization: Bearer` static/PAT token) and returns JSON `401` when unauthenticated. It reads only the WebUI cache and never triggers live RPCs to mgmtd.
+
+Responses use `Content-Type: text/plain; version=0.0.4; charset=utf-8` and `Cache-Control: no-store`. Pass `?cluster=<name>` to restrict output to one configured cluster; unknown names return `404`.
+
+Example Prometheus scrape configuration:
+
+```yaml
+scrape_configs:
+  - job_name: hf3fs-webui
+    metrics_path: /api/v1/metrics
+    scheme: http
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+    authorization:
+      type: Bearer
+      credentials: <api-token-or-pat>
+```
+
+When the WebUI is served behind a reverse-proxy prefix such as `/3fs/webui`, set `metrics_path` to `/3fs/webui/api/v1/metrics`. The OpenAPI document at `/api/v1/openapi.json` includes this endpoint under the `Global` tag.
