@@ -550,6 +550,7 @@ CoTask<bool> FDBTransaction::onError(fdb_error_t errcode) {
   auto begin = SteadyClock::now();
   auto ret = co_await tr_->onError(errcode);
   retryBackoff.addSample(SteadyClock::now() - begin);
+  errcode_ = ret.error();
   if (ret.error() == 0) resetMutationGuard();
   co_return ret.error() == 0;
 }
