@@ -1819,10 +1819,80 @@ impl Engine {
         Ok(chunks)
     }
 
+    fn collect_aborted_chunk_ids(&self, prefix: &[u8], max_count: u64) -> Result<BTreeSet<Bytes>> {
+        let mut ids = BTreeSet::new();
+        let mut visit = |map: &FastHashMap<Bytes, WritingHolder>| -> Result<()> {
+            for (chunk_id, holder) in map.iter() {
+                if !chunk_id.starts_with(prefix) {
+                    continue;
+                }
+                if !holder.abort {
+                    return Err(Error::InvalidArg(format!(
+                        "chunk {} is in writing",
+                        hex::encode_upper(chunk_id),
+                    )));
+                }
+                // Each committed deletion consumes one slot and displaces at most
+                // one candidate. The smallest max_count pending IDs always suffice.
+                if ids.len() as u64 == max_count {
+                    if ids.last().is_none_or(|last| chunk_id >= last) {
+                        continue;
+                    }
+                    ids.pop_last();
+                }
+                ids.insert(chunk_id.clone());
+            }
+            Ok(())
+        };
+
+        if prefix.len() >= self.prefix_len {
+            if let Some(map) = self.writing_list.get(&prefix[..self.prefix_len]) {
+                visit(&map)?;
+            }
+        } else {
+            for entry in self.writing_list.iter() {
+                if entry.key().starts_with(prefix) {
+                    visit(entry.value())?;
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Release holders only after their WAL deletions have been synced.
+    fn prune_aborted_uncommitted(&self, chunk_ids: &[Bytes]) {
+        let mut removed = Vec::new();
+        for group in chunk_ids.chunk_by(|a, b| a[..self.prefix_len] == b[..self.prefix_len]) {
+            let ns = &group[0][..self.prefix_len];
+            let Some(mut map) = self.writing_list.get_mut(ns) else {
+                continue;
+            };
+            for id in group {
+                if map.get(id).is_some_and(|holder| holder.abort) {
+                    removed.extend(map.remove(id));
+                }
+            }
+            let empty = map.is_empty();
+            drop(map);
+            // Releasing the last reference may free extents. Do this outside the shard lock.
+            removed.clear();
+            if empty {
+                self.writing_list.remove_if(ns, |_, map| map.is_empty());
+            }
+        }
+    }
+
     /// Remove up to `max_count` matching chunks and return the number of IDs selected for deletion.
+    ///
+    /// Callers must keep writes and recovery for the target prefix stopped throughout
+    /// the call. The active-write check only sees writes persisted via `persist_chunks`.
     pub fn batch_remove(&self, prefix: impl AsRef<[u8]>, max_count: u64) -> Result<u64> {
         const BATCH_SIZE: u64 = 4096;
+        if max_count == 0 {
+            return Ok(0);
+        }
         let prefix = prefix.as_ref();
+        let mut pending = self.collect_aborted_chunk_ids(prefix, max_count)?;
         let mut count = 0;
         let mut start = Vec::new();
         while count < max_count {
@@ -1844,10 +1914,31 @@ impl Engine {
             // The smallest key strictly greater than the last key is its 0x00 extension.
             start.push(0);
             self.remove_chunk_batch(&mut chunk_ids)?;
+            if !pending.is_empty() {
+                // A committed ID may have a pending overwrite outside the bounded set.
+                self.prune_aborted_uncommitted(&chunk_ids);
+                for id in &chunk_ids {
+                    pending.remove(id);
+                }
+            }
             count += batch_count;
             if batch_count < limit {
                 break;
             }
+        }
+        // The committed scan is exhausted if budget remains. These IDs only have
+        // WAL records, so no metadata lookup or cache entry lock is needed.
+        let mut pending = pending.into_iter();
+        while count < max_count && pending.len() != 0 {
+            let limit = (max_count - count).min(BATCH_SIZE) as usize;
+            let ids: Vec<_> = pending.by_ref().take(limit).collect();
+            let mut batch = RocksDB::new_write_batch();
+            for id in &ids {
+                self.meta_store.remove_writing_chunk_mut(id, &mut batch);
+            }
+            self.meta_store.write(batch, true)?;
+            self.prune_aborted_uncommitted(&ids);
+            count += ids.len() as u64;
         }
         Ok(count)
     }
@@ -1865,7 +1956,9 @@ impl Engine {
                         .remove_mut(chunk_id, chunk.meta(), &mut meta_batch)?;
                 }
                 None => {
-                    // The chunk has been deleted by another thread. Still count it as a successfully deleted one.
+                    // The committed version is already gone. Still retire any pending WAL.
+                    self.meta_store
+                        .remove_writing_chunk_mut(chunk_id, meta_batch.as_write_batch_mut());
                 }
             }
             entries.push(entry);
@@ -6752,5 +6845,305 @@ mod tests {
             let remaining = engine.query_all_chunks(&[]).unwrap();
             assert_eq!(remaining.len(), (total - chunks_per_prefix) as usize);
         }
+    }
+
+    fn persist_uncommitted_update(
+        engine: &Engine,
+        chunk_id: &[u8],
+        data: &[u8],
+        offset: u32,
+        is_remove: bool,
+    ) -> WritingChunk {
+        let mut req = UpdateReq {
+            offset,
+            length: data.len() as _,
+            data: data.as_ptr() as _,
+            checksum: if is_remove { 0 } else { crc32c::crc32c(data) },
+            is_remove,
+            ..Default::default()
+        };
+        let chunk = engine.update_chunk(chunk_id, &mut req).unwrap();
+        engine
+            .persist_chunks(&[&chunk], true, &mut Default::default())
+            .unwrap();
+        chunk
+    }
+
+    fn assert_chunk_bytes(chunk: &Chunk, expected: &[u8]) {
+        assert_eq!(chunk.meta().len as usize, expected.len());
+        let mut actual = vec![0u8; expected.len()];
+        chunk.pread(&mut actual, 0, false).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    fn check_batch_remove_cleans_uncommitted_chunks(reopen_before_remove: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = EngineConfig {
+            path: dir.path().into(),
+            create: true,
+            prefix_len: 2,
+            ..Default::default()
+        };
+        let engine = Engine::open(&config).unwrap();
+
+        let payload = b"committed-payload";
+        let overwrite_data = b"aborted-overwrite-payload";
+        let append_tail = b"-aborted-tail";
+        let new_data = b"uncommitted-new-chunk";
+        let sibling_data = b"sibling-uncommitted-chunk";
+
+        let a_committed: &[u8] = b"a:committed";
+        let a_new: &[u8] = b"a:new";
+        let a_overwrite: &[u8] = b"a:overwrite";
+        let a_append: &[u8] = b"a:append";
+        let a_pending_rm: &[u8] = b"a:pending_rm";
+        let b_committed: &[u8] = b"b:committed";
+        let b_new: &[u8] = b"b:new";
+
+        // Committed chunks in target and sibling namespaces.
+        for chunk_id in [
+            a_committed,
+            a_overwrite,
+            a_append,
+            a_pending_rm,
+            b_committed,
+        ] {
+            engine
+                .write(chunk_id, payload, 0, crc32c::crc32c(payload))
+                .unwrap();
+        }
+
+        // Persisted but uncommitted writes/removes dropped without committing.
+        drop(persist_uncommitted_update(
+            &engine, a_new, new_data, 0, false,
+        ));
+        drop(persist_uncommitted_update(
+            &engine,
+            a_overwrite,
+            overwrite_data,
+            0,
+            false,
+        ));
+        drop(persist_uncommitted_update(
+            &engine,
+            a_append,
+            append_tail,
+            payload.len() as u32,
+            false,
+        ));
+        drop(persist_uncommitted_update(
+            &engine,
+            a_pending_rm,
+            &[],
+            0,
+            true,
+        ));
+        drop(persist_uncommitted_update(
+            &engine,
+            b_new,
+            sibling_data,
+            0,
+            false,
+        ));
+
+        let engine = if reopen_before_remove {
+            drop(engine);
+            Engine::open(&config).unwrap()
+        } else {
+            engine
+        };
+
+        assert_eq!(engine.query_uncommitted_chunks(b"a:").unwrap().len(), 4);
+        assert_eq!(engine.batch_remove(b"a:", u64::MAX).unwrap(), 5);
+        assert!(!engine.writing_list.contains_key(b"a:".as_slice()));
+        assert!(engine.query_uncommitted_chunks(b"a:").unwrap().is_empty());
+        assert!(engine
+            .handle_uncommitted_chunks(b"a:", 9)
+            .unwrap()
+            .is_empty());
+
+        // Reopen and verify no removed uncommitted chunks survive in RocksDB or resurrect.
+        drop(engine);
+        let engine = Engine::open(&config).unwrap();
+        assert!(engine.query_uncommitted_chunks(b"a:").unwrap().is_empty());
+        assert!(engine
+            .handle_uncommitted_chunks(b"a:", 10)
+            .unwrap()
+            .is_empty());
+        for chunk_id in [a_committed, a_new, a_overwrite, a_append, a_pending_rm] {
+            assert!(
+                engine.get(chunk_id).unwrap().is_none(),
+                "chunk {:?} resurrected after reopen",
+                std::str::from_utf8(chunk_id)
+            );
+        }
+        assert!(engine.query_all_chunks(b"a:").unwrap().is_empty());
+        assert_eq!(engine.meta_store.query_used_size(b"a:").unwrap(), 0);
+
+        // Sibling namespace must be completely untouched (committed + uncommitted).
+        assert_chunk_bytes(&engine.get(b_committed).unwrap().unwrap(), payload);
+        let b_uncommitted = engine.query_uncommitted_chunks(b"b:").unwrap();
+        assert_eq!(b_uncommitted.len(), 1);
+        assert_eq!(b_uncommitted[0].0.as_ref(), b_new);
+        engine.handle_uncommitted_chunks(b"b:", 11).unwrap();
+        assert_chunk_bytes(&engine.get(b_new).unwrap().unwrap(), sibling_data);
+    }
+
+    #[test]
+    fn test_batch_remove_cleans_aborted_uncommitted_chunks() {
+        check_batch_remove_cleans_uncommitted_chunks(false);
+    }
+
+    #[test]
+    fn test_batch_remove_cleans_reopened_uncommitted_chunks() {
+        check_batch_remove_cleans_uncommitted_chunks(true);
+    }
+
+    #[test]
+    fn test_batch_remove_rejects_active_inline_write_beyond_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(&EngineConfig {
+            path: dir.path().into(),
+            create: true,
+            prefix_len: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        drop(persist_uncommitted_update(
+            &engine, b"p:a", b"first", 0, false,
+        ));
+        let data = [207u8; 8192];
+        let mut req = UpdateReq {
+            data: data.as_ptr() as _,
+            length: data.len() as _,
+            inline_chunk: true,
+            without_checksum: true,
+            ..Default::default()
+        };
+        let active = engine.update_chunk(b"p:z", &mut req).unwrap();
+        engine
+            .persist_chunks(&[&active], true, &mut Default::default())
+            .unwrap();
+
+        // The limit bounds selection, but the active-write check covers the whole prefix.
+        assert_eq!(
+            engine.batch_remove(b"p:", 1),
+            Err(Error::InvalidArg(format!(
+                "chunk {} is in writing",
+                hex::encode_upper(b"p:z")
+            )))
+        );
+        assert_eq!(engine.query_uncommitted_chunks(b"p:").unwrap().len(), 2);
+        engine.commit_chunk(active, true).unwrap();
+    }
+
+    #[test]
+    fn test_batch_remove_counts_overlapping_pending_ids_once() {
+        // The committed ID can be inside or outside the first two pending IDs.
+        for (committed, remaining) in [(b"p:a", b"p:z"), (b"p:z", b"p:b")] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = EngineConfig {
+                path: dir.path().into(),
+                create: true,
+                prefix_len: 2,
+                ..Default::default()
+            };
+            let engine = Engine::open(&config).unwrap();
+            engine
+                .write(committed, b"old", 0, crc32c::crc32c(b"old"))
+                .unwrap();
+            for id in [b"p:z", b"p:b", b"p:a"] {
+                drop(persist_uncommitted_update(&engine, id, b"new", 0, false));
+            }
+            let candidates = engine.collect_aborted_chunk_ids(b"p:", 2).unwrap();
+            assert_eq!(candidates.len(), 2);
+            assert!(!candidates.contains(b"p:z".as_slice()));
+            assert_eq!(engine.batch_remove(b"p:", 2).unwrap(), 2);
+            assert!(engine.get(committed).unwrap().is_none());
+            let pending = engine.query_uncommitted_chunks(b"p:").unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].0.as_slice(), remaining);
+            assert_eq!(engine.used_size().position_count, 1);
+            drop(engine);
+
+            config.create = false;
+            let engine = Engine::open(&config).unwrap();
+            let recovered = engine.handle_uncommitted_chunks(b"p:", 1).unwrap();
+            assert_eq!(recovered.len(), 1);
+            assert_eq!(recovered[0].0.as_slice(), remaining);
+        }
+    }
+
+    #[test]
+    fn test_batch_remove_rejects_active_write_and_handles_subprefix_and_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = EngineConfig {
+            path: dir.path().into(),
+            create: true,
+            prefix_len: 1,
+            ..Default::default()
+        };
+        let engine = Engine::open(&config).unwrap();
+
+        let p_committed: &[u8] = b"p/committed";
+        let p_active: &[u8] = b"p/active";
+        let p_sub_uncommitted: &[u8] = b"p/sub/uncommitted";
+        let q_active: &[u8] = b"q/active";
+        let data = b"payload";
+        let crc = crc32c::crc32c(data);
+
+        engine.write(p_committed, data, 0, crc).unwrap();
+        let active_p = persist_uncommitted_update(&engine, p_active, data, 0, false);
+        drop(persist_uncommitted_update(
+            &engine,
+            p_sub_uncommitted,
+            data,
+            0,
+            false,
+        ));
+        let active_q = persist_uncommitted_update(&engine, q_active, data, 0, false);
+
+        // Active in-flight write in target prefix must be rejected without mutating state.
+        assert!(matches!(
+            engine.batch_remove(b"p", u64::MAX),
+            Err(Error::InvalidArg(_))
+        ));
+        assert!(engine.get(p_committed).unwrap().is_some());
+
+        // max_count == 0 is a no-op.
+        assert_eq!(engine.batch_remove(b"p", 0).unwrap(), 0);
+
+        // Sub-prefix removal does not collide with active write outside that sub-prefix.
+        assert_eq!(engine.batch_remove(b"p/sub/", u64::MAX).unwrap(), 1);
+        assert!(engine.get(p_committed).unwrap().is_some());
+
+        // Abort active_p while keeping active_q alive in sibling namespace.
+        drop(active_p);
+
+        // Paginated removal with max_count == 1 removes committed then uncommitted-only chunk.
+        assert_eq!(engine.batch_remove(b"p", 1).unwrap(), 1);
+        assert_eq!(engine.batch_remove(b"p", 1).unwrap(), 1);
+        assert_eq!(engine.batch_remove(b"p", 1).unwrap(), 0);
+        assert!(engine.query_all_chunks(b"p").unwrap().is_empty());
+        assert!(engine.query_uncommitted_chunks(b"p").unwrap().is_empty());
+
+        // Sibling active write must still commit cleanly.
+        let committed_q = engine.commit_chunk(active_q, true).unwrap();
+        assert_chunk_bytes(&committed_q, data);
+        drop(committed_q);
+
+        // Empty prefix (shorter than prefix_len) cleans committed + uncommitted across all namespaces.
+        drop(persist_uncommitted_update(
+            &engine,
+            b"r/uncommitted",
+            data,
+            0,
+            false,
+        ));
+        assert_eq!(engine.batch_remove([], u64::MAX).unwrap(), 2);
+        assert!(engine.query_uncommitted_chunks(b"r").unwrap().is_empty());
+        assert!(engine.query_all_chunks(b"q").unwrap().is_empty());
+        assert_eq!(engine.used_size().position_count, 0);
+        assert_eq!(engine.used_size().position_rc, 0);
     }
 }
