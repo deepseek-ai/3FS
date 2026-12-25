@@ -3738,7 +3738,16 @@ CoTask<void> AsyncFuse::handleIoctl(fuse_req_t req,
         break;
       }
       auto pi = co_await inodeOf(ino);
+      if (!pi) {
+        fuse_reply_err(req, EBADF);
+        break;
+      }
       auto inode = pi->inode.load()->inode;
+      // The ioctl also arrives for directory fds, and asFile() aborts on them.
+      if (!inode.isFile()) {
+        fuse_reply_err(req, inode.isDirectory() ? EISDIR : EINVAL);
+        break;
+      }
       auto file = inode.asFile();
       auto chunkSize = file.layout.chunkSize;
       // Reject unaligned ranges before removing anything.
