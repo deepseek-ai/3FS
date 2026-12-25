@@ -324,4 +324,8 @@ class HF3FS_KVCACHE_API KvCacheLibTable {
   }
 };
 
+/// Experimental single-client tmpfs allocation. The handle and its slices own *out.
+/// Returns null on setup failure. Keep the parent alive while using the raw pointer.
+HF3FS_KVCACHE_API std::shared_ptr<IoBufHandle> allocateLocal(KvCacheLibClient &client, size_t size, uint8_t **out);
+
 }  // namespace hf3fs::kvcache::lib

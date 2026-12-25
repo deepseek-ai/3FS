@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "SetupIB.h"
+#include "common/net/ib/LocalShm.h"
 #include "common/net/ib/IBDevice.h"
 #include "common/net/ib/RDMABuf.h"
 #include "common/utils/Coroutine.h"
@@ -30,6 +31,29 @@ TEST_F(TestRDMARemoteBuf, Basic) {
   ASSERT_TRUE(rdmaBuf);
   buf = rdmaBuf.toRemoteBuf();
   ASSERT_TRUE(buf);
+}
+
+TEST_F(TestRDMARemoteBuf, LocalShmRange) {
+  auto buf = RDMABuf::allocate(4 << 20);
+  ASSERT_TRUE(buf);
+  auto remote = buf.toRemoteBuf();
+  for (int dev = 0; dev < static_cast<int>(IBDevice::kMaxDeviceCnt); ++dev) {
+    auto key = remote.getRkey(dev);
+    if (!key) continue;
+    localshm::Header h{localshm::signature, remote.addr(), remote.size(), *key, dev};
+    auto tail = remote.subrange(remote.size() - 8, 8);
+    EXPECT_TRUE(localshm::matches(h, remote.size(), tail, 8));
+    EXPECT_FALSE(localshm::matches(h, remote.size(), tail, 9));
+    EXPECT_FALSE(localshm::matches(h, remote.size(), tail, 0));
+    EXPECT_FALSE(localshm::matches(h, remote.size() - 1, tail, 8));
+    --h.base;
+    EXPECT_FALSE(localshm::matches(h, remote.size(), tail, 8));
+    ++h.base;
+    h.key ^= 1;
+    EXPECT_FALSE(localshm::matches(h, remote.size(), tail, 8));
+    return;
+  }
+  FAIL() << "No registered device";
 }
 
 TEST_F(TestRDMARemoteBuf, Subrange) {
