@@ -262,6 +262,7 @@ if (($# < 2)); then
     echo "  cross_mount       cross-mount rw / lock / physical size / atime"
     echo "  iovshare          usrbio buffer shared across two mounts"
     echo "  usrbio_fd_reg     usrbio registration by file descriptor, and its fallback"
+    echo "  iov_path_validation path-based iov registration confined to shm filesystems"
     echo "  usrbio_access     usrbio IOs limited to the files their user holds open"
     echo "  read_hole_zerofill reads of holes on two extra mounts with read_hole_zerofill"
     echo ""
@@ -296,7 +297,7 @@ if [ -z "${FUSE_TEST_SECTIONS}" ] && [ "$#" -ge 4 ]; then
     FUSE_TEST_SECTIONS="${4}"
 fi
 SECTIONS_SELECTED="${FUSE_TEST_SECTIONS//,/ }"
-KNOWN_SECTIONS="meta chown_transfer runtime_readonly fuse_ci renameat2 special_files read_after_write random_overwrite random_rw read_before_close fuse_io usrbio_rs high_level_io fio thread_cpu_bench pjdfstest iflags incr_readdir blob_dir meta_bench progressive_layout lazy_eof cross_mount iovshare usrbio_fd_reg usrbio_access timestamps read_hole_zerofill meta_cache"
+KNOWN_SECTIONS="meta chown_transfer runtime_readonly fuse_ci renameat2 special_files read_after_write random_overwrite random_rw read_before_close fuse_io usrbio_rs high_level_io fio thread_cpu_bench pjdfstest iflags incr_readdir blob_dir meta_bench progressive_layout lazy_eof cross_mount iovshare usrbio_fd_reg iov_path_validation usrbio_access timestamps read_hole_zerofill meta_cache"
 
 section_enabled() {
     [ -z "${SECTIONS_SELECTED// /}" ] && return 0
@@ -1319,6 +1320,15 @@ if section_enabled usrbio_fd_reg; then
         echo "SKIP: python hf3fs_py_fuse_io/hf3fs_fuse.io not available, usrbio_fd_reg test not run"
     fi
 fi  # usrbio_fd_reg
+
+
+if section_enabled iov_path_validation; then
+    date && echo "### test path-based iov registration validation"
+    # Hand-made registrations: the script needs no 3FS Python wheel, only
+    # POSIX path operations on the mount and in /dev/shm.
+    mkdir -p ${MOUNT1}/test/iov_path_validation
+    python3 ${SCRIPT_DIR}/test_iov_path_validation.py ${MOUNT1} ${MOUNT1}/test/iov_path_validation || exit 1
+fi  # iov_path_validation
 
 
 if section_enabled usrbio_access; then

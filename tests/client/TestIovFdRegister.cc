@@ -92,6 +92,64 @@ TEST(IovFdRegister, CheckMemory) {
   ASSERT_ERROR(fuse::checkIovMemory(proc.fd(), getuid()), StatusCode::kNotSupported);
 }
 
+TEST(IovFdRegister, CheckPathFile) {
+  auto mem = makeMemfd(1 << 20);
+  auto size = fuse::checkPathIovFile(mem.fd(), getuid(), false);
+  ASSERT_OK(size);
+  EXPECT_EQ(*size, 1u << 20);
+
+  // owned by somebody else: only a shared registration may name it
+  ASSERT_ERROR(fuse::checkPathIovFile(mem.fd(), getuid() + 1, false), StatusCode::kInvalidArg);
+  ASSERT_OK(fuse::checkPathIovFile(mem.fd(), getuid() + 1, true));
+
+  // a regular file, but not memory: rejected even when shared
+  folly::File proc(open("/proc/self/status", O_RDONLY | O_CLOEXEC), true);
+  ASSERT_GE(proc.fd(), 0);
+  ASSERT_ERROR(fuse::checkPathIovFile(proc.fd(), getuid(), false), StatusCode::kInvalidArg);
+  ASSERT_ERROR(fuse::checkPathIovFile(proc.fd(), getuid(), true), StatusCode::kInvalidArg);
+
+  // not a regular file
+  int p[2];
+  ASSERT_EQ(pipe2(p, O_CLOEXEC), 0);
+  folly::File r(p[0], true), w(p[1], true);
+  ASSERT_ERROR(fuse::checkPathIovFile(r.fd(), getuid(), false), StatusCode::kInvalidArg);
+}
+
+TEST(IovFdRegister, RemoveRegisteredShmFile) {
+  if (::access("/dev/shm", D_OK) != 0) {
+    GTEST_SKIP() << "/dev/shm is not available";
+  }
+  char dir[] = "/dev/shm/iov-path-register-XXXXXX";
+  ASSERT_NE(mkdtemp(dir), nullptr);
+  const std::string path = std::string(dir) + "/shm";
+  {
+    folly::File f(open(path.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600), true);
+    ASSERT_GE(f.fd(), 0);
+    ASSERT_EQ(ftruncate(f.fd(), 4096), 0);
+  }
+
+  // not the owner's file: left alone
+  EXPECT_FALSE(fuse::removeRegisteredShmFile(Path(path), getuid() + 1));
+  EXPECT_EQ(::access(path.c_str(), F_OK), 0);
+
+  // the owner's file: removed
+  EXPECT_TRUE(fuse::removeRegisteredShmFile(Path(path), getuid()));
+  EXPECT_EQ(::access(path.c_str(), F_OK), -1);
+
+  // a symlink naming a file outside the shm filesystems: the target survives
+  const std::string link = std::string(dir) + "/link";
+  ASSERT_EQ(symlink("/proc/self/status", link.c_str()), 0);
+  EXPECT_FALSE(fuse::removeRegisteredShmFile(Path(link), getuid()));
+  EXPECT_EQ(::access("/proc/self/status", F_OK), 0);
+  unlink(link.c_str());
+
+  // not memory-backed, and missing files are not removed either
+  EXPECT_FALSE(fuse::removeRegisteredShmFile(Path("/proc/self/status"), getuid()));
+  EXPECT_FALSE(fuse::removeRegisteredShmFile(Path(std::string(dir) + "/missing"), getuid()));
+
+  rmdir(dir);
+}
+
 TEST(IovFdRegister, CheckDoorbell) {
   int p[2];
   ASSERT_EQ(pipe2(p, O_CLOEXEC | O_NONBLOCK), 0);
