@@ -100,6 +100,12 @@ Result<Void> UserAttr::addNewToken(std::string_view token,
                                    bool invalidateExisted,
                                    size_t maxTokens,
                                    Duration tokenLifetimeExtendLength) {
+  if (invalidateExisted) {
+    this->tokens.clear();
+    this->token = token;
+    return Void{};
+  }
+
   if (this->token == token) {
     return Void{};
   }

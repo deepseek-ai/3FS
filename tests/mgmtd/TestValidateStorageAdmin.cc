@@ -234,6 +234,61 @@ TEST_F(ValidateStorageAdminTest, RevocationIgnoresPopulatedUserCache) {
   ASSERT_OK(folly::coro::blockingWait(remove()));
   ASSERT_ERROR(validate(token), StatusCode::kAuthenticationFail);
 }
+
+TEST_F(ValidateStorageAdminTest, InvalidatingTokensClearsSecondaryTokens) {
+  auto setToken = [&](flat::Uid uid, const String &token, bool invalidate) -> CoTryTask<flat::UserAttr> {
+    auto txn = engine_->createReadWriteTransaction();
+    auto updated = co_await users_.setUserToken(*txn, uid, token, invalidate, 5, 7_d);
+    CO_RETURN_ON_ERROR(updated);
+    CO_RETURN_ON_ERROR(co_await txn->commit());
+    co_return *updated;
+  };
+
+  // Scenario 1: Rotate T1 -> T2, then invalidate with T3.
+  const flat::Uid uid(42);
+  const auto t1 = core::encodeUserToken(42, 1);
+  const auto t2 = core::encodeUserToken(42, 2);
+  const auto t3 = core::encodeUserToken(42, 3);
+
+  ASSERT_OK(folly::coro::blockingWait(addUser(uid, false, t1)));
+
+  auto afterRotation = folly::coro::blockingWait(setToken(uid, t2, false));
+  ASSERT_OK(afterRotation);
+
+  // T1 should now be a valid secondary token.
+  ASSERT_EQ(afterRotation->tokens.size(), 1);
+  ASSERT_OK(core::validateUserToken(*afterRotation, t1, UtcClock::now()));
+
+  auto afterRevoke = folly::coro::blockingWait(setToken(uid, t3, true));
+  ASSERT_OK(afterRevoke);
+
+  // Neither old token should remain valid.
+  ASSERT_ERROR(core::validateUserToken(*afterRevoke, t1, UtcClock::now()), StatusCode::kTokenMismatch);
+  ASSERT_ERROR(core::validateUserToken(*afterRevoke, t2, UtcClock::now()), StatusCode::kTokenMismatch);
+
+  // New primary token must remain valid.
+  ASSERT_OK(core::validateUserToken(*afterRevoke, t3, UtcClock::now()));
+  ASSERT_TRUE(afterRevoke->tokens.empty());
+
+  // Scenario 2: Invalidate using the SAME token as the current primary.
+  // This catches the early-return bug.
+  const flat::Uid uid2(43);
+  const auto oldToken = core::encodeUserToken(43, 1);
+  const auto currentToken = core::encodeUserToken(43, 2);
+
+  ASSERT_OK(folly::coro::blockingWait(addUser(uid2, false, oldToken)));
+
+  auto rotated = folly::coro::blockingWait(setToken(uid2, currentToken, false));
+  ASSERT_OK(rotated);
+
+  auto invalidated = folly::coro::blockingWait(setToken(uid2, currentToken, true));
+  ASSERT_OK(invalidated);
+
+  ASSERT_ERROR(core::validateUserToken(*invalidated, oldToken, UtcClock::now()), StatusCode::kTokenMismatch);
+  ASSERT_OK(core::validateUserToken(*invalidated, currentToken, UtcClock::now()));
+  ASSERT_TRUE(invalidated->tokens.empty());
+}
+
 class ValidateStorageAdminRetryTest : public ::testing::Test {
  protected:
   ValidateStorageAdminRetryTest() {
