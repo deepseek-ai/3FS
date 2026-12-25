@@ -1,7 +1,7 @@
 #pragma once
 
 #include "client/kvcache/lib/KvCacheLib.h"
-#include "common/net/ib/RDMABuf.h"
+#include "client/storage/gdr/CudaContext.h"
 #include "common/utils/StatusCode.h"
 
 namespace hf3fs::kvcache::lib {
@@ -9,10 +9,12 @@ namespace hf3fs::kvcache::lib {
 struct IoBufHandle {
   net::RDMABuf rdmaBuf;
   int numa_node;
+  std::shared_ptr<net::CudaContext::Registry> registry;
 
-  explicit IoBufHandle(net::RDMABuf buf, int numa)
+  explicit IoBufHandle(net::RDMABuf buf, int numa, std::shared_ptr<net::CudaContext::Registry> registry = {})
       : rdmaBuf(std::move(buf)),
-        numa_node(numa) {}
+        numa_node(numa),
+        registry(std::move(registry)) {}
 
   const uint8_t *ptr() const { return rdmaBuf.ptr(); }
   uint8_t *ptr() { return rdmaBuf.ptr(); }
@@ -33,7 +35,9 @@ inline Result<std::shared_ptr<IoBufHandle>> registerIoBuf(uint8_t *buf, uint64_t
 /// Slice a sub-region from a registered IO buffer (zero-cost, shared_ptr + pointer arithmetic).
 /// Inherits the parent handle's numa_node.
 inline std::shared_ptr<IoBufHandle> sliceIoBuf(const IoBufHandle &buf, uint64_t offset, uint64_t length) {
-  return std::make_shared<IoBufHandle>(buf.rdmaBuf.subrange(offset, length), buf.numa_node);
+  auto view = buf.rdmaBuf.subrange(offset, length);
+  if (!view) return nullptr;
+  return std::make_shared<IoBufHandle>(std::move(view), buf.numa_node, buf.registry);
 }
 
 }  // namespace hf3fs::kvcache::lib

@@ -128,6 +128,10 @@ std::vector<Result<ReadResponse>> KvCacheLibInMemoryClient::read(const std::stri
 
   for (size_t i = 0; i < count; ++i) {
     auto &req = reqs[i];
+    if (req.buf && req.buf->rdmaBuf.isCuda()) {
+      results.push_back(Status{.code_ = StatusCode::kNotSupported, .message = "InMemory cannot access CUDA memory"});
+      continue;
+    }
     auto it = store.find(req.key);
     if (it == store.end()) {
       results.push_back(
@@ -195,6 +199,10 @@ std::vector<Status> KvCacheLibInMemoryClient::write(const std::string &table, Wr
 
   for (size_t i = 0; i < count; ++i) {
     auto &req = reqs[i];
+    if (req.buf && req.buf->rdmaBuf.isCuda()) {
+      results[i] = Status{.code_ = StatusCode::kNotSupported, .message = "InMemory cannot access CUDA memory"};
+      continue;
+    }
     // buf may be absent only for a zero-length write; otherwise reject instead of letting the
     // copy task memcpy from nullptr — KvBlobUpdate::validate rejects the same on the RDMA path.
     if (!req.buf && req.dataLength > 0) {

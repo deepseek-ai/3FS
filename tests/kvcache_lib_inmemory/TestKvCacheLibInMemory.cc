@@ -54,6 +54,26 @@ std::shared_ptr<IoBufHandle> makeBuf(uint8_t *data, uint64_t size) {
   return std::move(*result);
 }
 
+TEST_F(KvCacheLibInMemoryTest, CudaRequiresRealClientAndSlicesRespectTheirParent) {
+  std::array<uint8_t, 128> bytes{};
+  auto gpu = client_->register_cuda_buf(bytes.data(), bytes.size());
+  ASSERT_FALSE(gpu);
+  EXPECT_EQ(gpu.error().code(), StatusCode::kNotSupported);
+
+  auto parent = makeBuf(bytes.data(), bytes.size());
+  auto slice = client_->sub_slice(*parent, 8, 32);
+  ASSERT_TRUE(slice);
+  parent.reset();
+  EXPECT_EQ(slice->ptr(), bytes.data() + 8);
+  EXPECT_TRUE(slice->rdmaBuf.contains(bytes.data() + 39, 1));
+  EXPECT_FALSE(slice->rdmaBuf.contains(bytes.data() + 39, 2));
+  EXPECT_FALSE(slice->rdmaBuf.contains(bytes.data() + 7, 1));
+  EXPECT_FALSE(slice->rdmaBuf.toRemoteBuf(UINT64_MAX, 2));
+  EXPECT_FALSE(client_->sub_slice(*slice, 32, 1));
+  EXPECT_FALSE(client_->sub_slice(*slice, UINT64_MAX, 2));
+  EXPECT_TRUE(client_->sub_slice(*slice, 32, 0));
+}
+
 TEST_F(KvCacheLibInMemoryTest, WriteAndRead) {
   // Prepare data.
   std::vector<uint8_t> writeData(1024);

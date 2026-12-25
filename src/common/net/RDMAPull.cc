@@ -47,6 +47,7 @@ struct RDMAPullReceiver::State {
   bool totalBytesSet{};
   bool inFlight{};
   bool rdmaPosted{};
+  bool hasCudaDestination{};
   bool cancelled{};
   bool explicitDestinationLayout{};
   folly::coro::Baton inFlightDone;
@@ -127,6 +128,7 @@ Result<RDMAPullReceiver::Ticket> RDMAPullReceiver::prepareOwnedExplicit(
       return makeError(StatusCode::kInvalidArg, "invalid explicit RDMA pull destination");
     }
     capacity += buffer.size();
+    state->hasCudaDestination |= buffer.isCuda();
     state->buffers.push_back(std::move(destination.buffer));
   }
   if (UNLIKELY(capacity == 0)) {
@@ -604,6 +606,17 @@ CoTask<std::vector<OwnedRDMABuffer>> RDMAPullReceiver::Ticket::cancelAndTakeOwne
     co_await folly::coro::co_withCancellation(folly::CancellationToken{}, folly::coro::sleep(1_ms));
   }
 
+  // A cancelled pre-admission segment cannot post, but it may still own
+  // subranges. The caller can free its CUDA allocation as soon as IO returns
+  // and the last public handle is dropped. Retire those MR references first.
+  bool waitForViews;
+  {
+    std::lock_guard lock(state->mutex);
+    waitForViews = state->hasCudaDestination && state->inFlight;
+  }
+  if (waitForViews) {
+    co_await folly::coro::co_withCancellation(folly::CancellationToken{}, state->inFlightDone);
+  }
   std::vector<OwnedRDMABuffer> buffers;
   {
     std::lock_guard lock(state->mutex);

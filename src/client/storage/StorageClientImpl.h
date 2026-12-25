@@ -79,6 +79,12 @@ class MultiIO : public OpBase<IOResult> {
 
   uint8_t *dataEnd() const override { return nullptr; }
 
+  net::RDMAAffinity affinity() const {
+    net::RDMAAffinity result;
+    for (const auto &io : ios) result = result & io.affinity();
+    return result;
+  }
+
   bool inlineOnly() const {
     return std::all_of(ios.begin(), ios.end(), [](const IO &io) { return io.inlineOnly(); });
   }
@@ -762,12 +768,13 @@ class StorageClientImpl : public StorageClient {
     uint32_t featureFlags;
     bool rdmaPull;
     size_t inlineReadBytes;
+    net::RDMAAffinity affinity{};
 
     bool operator==(const ReadBatchParams &other) const {
       return routingInfo == other.routingInfo && user == other.user && user.readonly == other.user.readonly &&
              retryCount == other.retryCount && timeout == other.timeout && checksum == other.checksum &&
              featureFlags == other.featureFlags && rdmaPull == other.rdmaPull &&
-             inlineReadBytes == other.inlineReadBytes;
+             inlineReadBytes == other.inlineReadBytes && affinity == other.affinity;
     }
   };
 
@@ -808,7 +815,8 @@ class StorageClientImpl : public StorageClient {
   CoTryTask<Rsp> callMessengerMethod(StorageMessenger &messenger,
                                      ClientRequestContext &requestCtx,
                                      const hf3fs::flat::NodeInfo &nodeInfo,
-                                     const Req &request);
+                                     const Req &request,
+                                     net::RDMAAffinity affinity = {});
 
   template <OpType Op, typename BatchReq, typename BatchRsp, auto Method>
   CoTryTask<BatchRsp> sendBatchRequest(StorageMessenger &messenger,
@@ -1136,7 +1144,9 @@ CoTask<void> StorageClientImpl::sendOpsWithRetry(ClientRequestContext &requestCt
       // a success anywhere in the batch can release sibling failures from further retries.
       if constexpr (std::is_same_v<Op, ReadIO>) {
         for (auto op : pendingOps) {
-          if (op->quorum && op->success()) op->quorum->recordSuccess(op->result.etag);
+          if (op->quorum && op->success() && op->resultLen() == op->length) {
+            op->quorum->recordSuccess(op->result.etag);
+          }
         }
       }
 

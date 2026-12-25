@@ -64,6 +64,11 @@ CoTryTask<void> StorageClientInMem::batchRead(std::span<ReadIO> readIOs,
   XLOGF(DBG, "reads {}", readIOs.size());
 
   for (auto &readIO : readIOs) {
+    if (readIO.cuda()) {
+      readIO.result = StorageClientCode::kInvalidArg;
+      if (failedIOs) failedIOs->push_back(&readIO);
+      continue;
+    }
     XLOGF(DBG, "to read from chunk off {} bytes {}", readIO.offset, readIO.length);
 
     GET_CHAIN(readIO.routingTarget.chainId);
@@ -122,7 +127,7 @@ CoTryTask<void> StorageClientInMem::write(WriteIO &writeIO,
                                           const WriteOptions &options) {
   boost::ignore_unused(userInfo, options);
 
-  if (writeIO.offset > writeIO.chunkSize || writeIO.length > writeIO.chunkSize - writeIO.offset) {
+  if (writeIO.cuda() || writeIO.offset > writeIO.chunkSize || writeIO.length > writeIO.chunkSize - writeIO.offset) {
     writeIO.result = StorageClientCode::kInvalidArg;
     co_return Void{};
   }

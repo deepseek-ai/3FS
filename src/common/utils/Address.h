@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "common/utils/MagicEnum.hpp"
+#include "common/utils/RDMAAffinity.h"
 #include "common/utils/Result.h"
 
 namespace hf3fs::net {
@@ -160,7 +161,9 @@ struct AddressList {
   auto begin() const { return addrs_.begin(); }
   auto end() const { return addrs_.end(); }
   bool contains(Address addr) const { return std::find(addrs_.begin(), addrs_.end(), addr) != addrs_.end(); }
-  bool operator==(const AddressList &other) const { return addrs_ == other.addrs_; }
+  // Part of the connection pool key, not the TCP negotiation endpoint.
+  RDMAAffinity affinity;
+  bool operator==(const AddressList &other) const = default;
 
   AddressList tcp() const {
     AddressList addrs;
@@ -200,7 +203,7 @@ struct std::hash<hf3fs::net::Address> {
 template <>
 struct std::hash<hf3fs::net::AddressList> {
   size_t operator()(const hf3fs::net::AddressList &addrs) const {
-    size_t hash = 0;
+    size_t hash = addrs.affinity.required ? addrs.affinity.key() : 0;
     for (auto addr : addrs) {
       hash = folly::hash::hash_combine(hash, uint64_t(addr));
     }

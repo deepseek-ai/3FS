@@ -1250,7 +1250,7 @@ int IBSocket::rdmaPostWR(RDMAPostCtx &ctx, bool &completionPending, PostSend pos
       }
 
       auto &sge = sges[sgeId++];
-      sge.addr = (uint64_t)buf.ptr();
+      sge.addr = (uint64_t)buf.address();
       sge.length = (uint32_t)buf.size();
       sge.lkey = mr->lkey;
       ctx.bytes += sge.length;

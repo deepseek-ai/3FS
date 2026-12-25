@@ -236,10 +236,8 @@ CoTask<Result<KvMigrateRsp>> KvCacheClient::migrateImpl(KvExecutionContextWrappe
   // Fail-fast: ensure the target chains are available before doing read/encode work.
   CO_RETURN_ON_ERROR(checkEcChainsAvailable(context, newChains, crChainId, key));
 
-  // The caller's single buffer serves BOTH the EC read of the current fragments AND the in-place
-  // re-encode into the new layout, so it must hold the larger of the two fragment layouts. readEC
-  // needs oldFragmentLen*(oldK+oldM); the new encode needs newFragmentLen*(newK+newM). We do NOT
-  // allocate here — an undersized buffer is the caller's error.
+  // The host buffer is reused for both layouts. GPU parity and padding live
+  // in registered workspaces, so the logical payload is sufficient.
   auto oldK = oldGroupResult->group.ecDataFragments;
   auto oldM = oldGroupResult->group.ecParityFragments;
   auto oldFragmentLen = meta->fragmentLength(oldK);
@@ -249,7 +247,7 @@ CoTask<Result<KvMigrateRsp>> KvCacheClient::migrateImpl(KvExecutionContextWrappe
   auto newFragmentLen = (uint32_t)(ALIGN_UPPER(meta->length, newK) / newK);
   uint64_t readNeed = (uint64_t)oldFragmentLen * (oldK + oldM);
   uint64_t writeNeed = (uint64_t)newFragmentLen * (newK + newM);
-  uint64_t needed = std::max(readNeed, writeNeed);
+  uint64_t needed = buffer.isCuda() ? meta->length : std::max(readNeed, writeNeed);
   if (!buffer || buffer.size() < needed) {
     co_return makeError(
         StorageClientCode::kInvalidArg,
@@ -263,7 +261,7 @@ CoTask<Result<KvMigrateRsp>> KvCacheClient::migrateImpl(KvExecutionContextWrappe
   // Step 1: re-encode the original data for the new group, IN PLACE in the same buffer — the decoded
   // data already sits at buffer.ptr()[0, meta->length), exactly where ecEncode expects it, so no copy
   // is needed. ecEncode zeroes the padding tail of the last data fragment.
-  auto fragments = ecEncode(meta->length, newEncodingArgs, buffer);
+  auto fragments = co_await ecEncode(context, meta->length, newEncodingArgs, buffer);
   CO_RETURN_ON_ERROR(fragments);
 
   // Step 2: record the in-progress migration in a GcChunk BEFORE writing any fragment. GC only scans

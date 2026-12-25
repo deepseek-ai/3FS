@@ -226,18 +226,9 @@ Result<Void> IsalErasureCodeHelper::reconstruct(uint32_t targetIdx,
                      fmt::format("not enough unique fragments: {} available, need {}", numSelected, k_));
   }
 
-  // Build decode matrix from selected fragments.
-  auto decodeMatrix = std::make_unique<unsigned char[]>(k_ * k_);
-  for (uint32_t i = 0; i < k_; i++) {
-    uint32_t srcIdx = selectedIndices[i];
-    std::memcpy(&decodeMatrix[i * k_], &encodeMatrix_[srcIdx * k_], k_);
-  }
-
-  // Invert the decode matrix.
-  auto invertMatrix = std::make_unique<unsigned char[]>(k_ * k_);
-  if (gf_invert_matrix(decodeMatrix.get(), invertMatrix.get(), k_) < 0) {
-    return makeError(StatusCode::kInvalidArg, "failed to invert decode matrix");
-  }
+  auto matrix = decodeMatrix({selectedIndices, k_});
+  RETURN_ON_ERROR(matrix);
+  auto &invertMatrix = *matrix;
 
   // Compute the recovery row for the target fragment.
   unsigned char recoverRow[256];
@@ -262,6 +253,19 @@ Result<Void> IsalErasureCodeHelper::reconstruct(uint32_t targetIdx,
   ec_encode_data(blockSize, k_, 1, gTbls, const_cast<unsigned char **>(selectedPtrs), &outPtr);
 
   return Void{};
+}
+
+Result<std::vector<uint8_t>> IsalErasureCodeHelper::decodeMatrix(std::span<const uint32_t> selected) const {
+  if (selected.size() != k_) return makeError(StatusCode::kInvalidArg, "expected k input fragments");
+  std::vector<uint8_t> matrix(k_ * k_), inverse(k_ * k_);
+  for (uint32_t i = 0; i < k_; ++i) {
+    if (selected[i] >= k_ + m_) return makeError(StatusCode::kInvalidArg, "invalid input fragment");
+    std::memcpy(matrix.data() + i * k_, encodeMatrix_.get() + selected[i] * k_, k_);
+  }
+  if (gf_invert_matrix(matrix.data(), inverse.data(), k_) < 0) {
+    return makeError(StatusCode::kInvalidArg, "failed to invert decode matrix");
+  }
+  return inverse;
 }
 
 }  // namespace hf3fs::erasure_coding
