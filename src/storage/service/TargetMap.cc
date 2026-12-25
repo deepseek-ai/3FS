@@ -708,11 +708,19 @@ Result<Void> TargetMap::offlineTargets(const Path &path,
     if (path.empty()) {
       target.offlineCausedByStop = true;
       target.localState = flat::LocalTargetState::OFFLINE;
+      if (target.storageTarget) {
+        target.weakStorageTarget = target.storageTarget->aliveWeakPtr();
+        target.storageTarget = nullptr;
+      }
       XLOGF(INFO, "offline target {} because of stop", target);
     } else if (path == target.path.parent_path() && !target.unrecoverableOffline()) {
       const auto previousLocalState = target.localState;
       target.diskError = true;
       target.localState = flat::LocalTargetState::OFFLINE;
+      if (target.storageTarget) {
+        target.weakStorageTarget = target.storageTarget->aliveWeakPtr();
+        target.storageTarget = nullptr;
+      }
       XLOGF(WARNING, "offline target {} because of {}", target.path, reason);
       if (previousLocalState != flat::LocalTargetState::OFFLINE) {
         appendTargetOfflineEvent(offlineEvents, target, reason, previousLocalState, target.publicState);

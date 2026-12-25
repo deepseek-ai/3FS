@@ -87,6 +87,58 @@ TEST(TestStorageTargets, Normal) {
   }
 }
 
+TEST(TestStorageTargets, OfflineTargetsReleasesStorageTargetAndTracksWeakRef) {
+  folly::test::TemporaryDirectory tmpPath;
+
+  StorageTargets::Config config;
+  config.set_target_num_per_path(1);
+  config.set_target_paths({tmpPath.path()});
+  config.set_allow_disk_without_uuid(true);
+
+  StorageTargets::CreateConfig createConfig;
+  createConfig.set_allow_disk_without_uuid(true);
+  createConfig.set_target_ids({1});
+
+  {
+    AtomicallyTargetMap targetMap;
+    StorageTargets targets(config, targetMap);
+    ASSERT_OK(targets.create(createConfig));
+    auto oldSnapshot = targetMap.snapshot();
+    ASSERT_NE(oldSnapshot->getTarget(TargetId{1}).value()->storageTarget, nullptr);
+
+    ASSERT_OK(targetMap.offlineTargets(tmpPath.path()));
+    auto offline = targetMap.snapshot()->getTarget(TargetId{1});
+    ASSERT_OK(offline);
+    EXPECT_EQ((*offline)->localState, flat::LocalTargetState::OFFLINE);
+    EXPECT_TRUE((*offline)->diskError);
+    EXPECT_EQ((*offline)->storageTarget, nullptr);
+    EXPECT_FALSE((*offline)->weakStorageTarget.expired());
+
+    oldSnapshot.reset();
+    EXPECT_TRUE(targetMap.snapshot()->getTarget(TargetId{1}).value()->weakStorageTarget.expired());
+  }
+
+  {
+    AtomicallyTargetMap targetMap;
+    StorageTargets targets(config, targetMap);
+    CPUExecutorGroup executor(2, "offline-targets-stop");
+    ASSERT_OK(targets.load(executor));
+    auto oldSnapshot = targetMap.snapshot();
+    ASSERT_NE(oldSnapshot->getTarget(TargetId{1}).value()->storageTarget, nullptr);
+
+    ASSERT_OK(targetMap.offlineTargets(Path{}));
+    auto offline = targetMap.snapshot()->getTarget(TargetId{1});
+    ASSERT_OK(offline);
+    EXPECT_EQ((*offline)->localState, flat::LocalTargetState::OFFLINE);
+    EXPECT_TRUE((*offline)->offlineCausedByStop);
+    EXPECT_EQ((*offline)->storageTarget, nullptr);
+    EXPECT_FALSE((*offline)->weakStorageTarget.expired());
+
+    oldSnapshot.reset();
+    EXPECT_TRUE(targetMap.snapshot()->getTarget(TargetId{1}).value()->weakStorageTarget.expired());
+  }
+}
+
 TEST(TestStorageTargets, TargetFormatCompatibility) {
   folly::test::TemporaryDirectory tmpPath;
   CPUExecutorGroup executor(1, "TargetFormat");
