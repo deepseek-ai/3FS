@@ -4,7 +4,7 @@
 // usage: test_iovshare <file-on-mount-A> <file-on-mount-B> [--fork-lifecycle]
 //
 // Both file arguments must already exist: the program resolves each mount point
-// with hf3fs_extract_mount_point(), which canonicalises the path and throws if it
+// with hf3fs_extract_mount_point(), which canonicalises the path and fails if it
 // is missing. tests/fuse/run.sh pre-creates them; when running manually, `touch`
 // the files first. The program truncates them itself afterwards.
 //

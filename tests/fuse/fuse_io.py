@@ -17,6 +17,13 @@ os.write(fd, data)
 os.close(fd)
 
 h3mp = h3io.extract_mount_point(sys.argv[1])
+# a path that cannot be resolved has no mount point
+assert h3io.extract_mount_point(sys.argv[1] + '/missing') is None
+try:
+    h3io.read_file(sys.argv[1] + '/missing')
+    assert False, 'read_file() of a missing file did not fail'
+except FileNotFoundError:
+    pass
 
 bs = h3io.read_file(fn, hf3fs_mount_point=h3mp)
 assert data == bs, f'{fn} read out data not equal to those written in'
