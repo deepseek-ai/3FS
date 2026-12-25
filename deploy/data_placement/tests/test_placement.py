@@ -3,6 +3,7 @@ import importlib
 import pytest
 
 from src.model.data_placement import DataPlacementModel
+from src.model.placement.exceptions import InfeasibleModel, SolverTimeout
 from src.model.placement.incidence import (
   from_row_sets,
   load_txt,
@@ -103,3 +104,18 @@ def test_cyclic_construction_remains_available_through_legacy_method():
   assert instance is not None
   assert len(model.get_incidence_matrix(instance)) == 12
   assert set(model.get_peer_traffic(instance).values()) == {2.0}
+
+
+@pytest.mark.parametrize("error", [SolverTimeout, InfeasibleModel])
+def test_sequential_relaxation_raises_last_failure(monkeypatch, tmp_path, error):
+  model = DataPlacementModel("EC", 4, 2, num_targets_per_disk=3)
+
+  def fail(*args):
+    raise error(f"window {model.relax_lb}, {model.relax_ub}")
+
+  monkeypatch.setattr(model, "solve", fail)
+  with pytest.raises(error, match="window 1, 1"):
+    model.run("appsi_highs", auto_relax=True, output_root=tmp_path)
+
+  assert [(step["lb"], step["ub"]) for step in model.run_trace] == [(1, 0), (1, 1)]
+  assert not list(tmp_path.iterdir())
