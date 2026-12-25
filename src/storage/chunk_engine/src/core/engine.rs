@@ -1894,6 +1894,9 @@ impl Engine {
     }
 
     /// Remove up to `max_count` matching chunks and return the number of IDs selected for deletion.
+    ///
+    /// Callers must stop writes to the target prefix before calling `batch_remove`; the active-write
+    /// check only observes writes that have already been persisted via `persist_chunks`.
     pub fn batch_remove(&self, prefix: impl AsRef<[u8]>, max_count: u64) -> Result<u64> {
         const BATCH_SIZE: u64 = 4096;
         if max_count == 0 {
