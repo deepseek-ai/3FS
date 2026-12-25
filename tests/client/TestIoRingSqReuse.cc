@@ -1,4 +1,5 @@
 #include <atomic>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <set>
 #include <thread>
@@ -318,6 +319,75 @@ TEST(TestIoRingSqReuse, ClaimDoesNotReleaseCompletionCreditsOrArgumentSlots) {
     ASSERT_EQ(next.size(), 1u);
     EXPECT_EQ(next[0].size(), 1);
     f.finish(next[0]);
+  }
+}
+
+// The client can write anything to the shared ring. The daemon must not index memory with it.
+TEST(TestIoRingSqReuse, OutOfRangeMarkersClaimNothing) {
+  for (bool strict : {false, true}) {
+    RingFixture f(strict, 0, 4);
+    f.add(1, 2);
+    auto &ring = *f.ring;
+    for (auto *marker : {&ring.sqeHead, &ring.sqeTail, &ring.cqeHead, &ring.cqeTail}) {
+      auto good = marker->load();
+      for (int32_t bad : {-1, ring.entries, 1 << 20, INT32_MIN, INT32_MAX}) {
+        marker->store(bad);
+        EXPECT_TRUE(ring.jobsToProc(1).empty());
+      }
+      marker->store(good);
+    }
+    EXPECT_EQ(IoRingTestAccess::processing(ring), 0);
+    auto jobs = ring.jobsToProc(1);
+    ASSERT_EQ(jobs.size(), 1u);
+    EXPECT_EQ(jobs[0].size(), 2);
+    f.finish(jobs[0]);
+  }
+}
+
+TEST(TestIoRingSqReuse, OutOfRangeSqeIndexIsClaimedWithoutReadingArgs) {
+  constexpr int32_t kBadIndex = 1 << 30;
+  {
+    // It ends its batch: the submit mark is in the args it does not have.
+    RingFixture f(true, 0, 4);
+    f.add(1, 2);
+    f.ring->sqeSection[0].index = kBadIndex;
+    auto jobs = f.ring->jobsToProc(4);
+    ASSERT_EQ(jobs.size(), 2u);
+    EXPECT_EQ(jobs[0].sqes[0].index, kBadIndex);
+    EXPECT_EQ(jobs[1].sqes[0].userdata, reinterpret_cast<void *>(2));
+  }
+  {
+    // Neither the claimed nor the added sqe has a length to count.
+    RingFixture f(false, 0, 4);
+    f.add(1);
+    f.ring->sqeSection[0].index = kBadIndex;
+    auto jobs = f.ring->jobsToProc(1);
+    ASSERT_EQ(jobs.size(), 1u);
+    f.add(2);
+    f.ring->sqeSection[1].index = -1;
+    f.start(jobs[0], 4, 4096);
+    EXPECT_EQ(jobs[0].size(), 2);
+  }
+}
+
+TEST(TestIoRingSqReuse, CompletionSurvivesMovedCqMarkers) {
+  RingFixture f(false, 0, 4);
+  auto &ring = *f.ring;
+  // no free entry, then markers out of the ring
+  for (auto [head, tail] : {std::pair{0, 1}, {1 << 20, 0}, {-1, 0}, {0, 1 << 20}}) {
+    f.add(1);
+    auto jobs = ring.jobsToProc(1);
+    ASSERT_EQ(jobs.size(), 1u);
+    f.start(jobs[0]);
+    ring.cqeHead.store(head);
+    ring.cqeTail.store(tail);
+    IoRingTestAccess::complete(ring, jobs[0]);
+    EXPECT_EQ(ring.cqeHead.load(), head);
+    EXPECT_EQ(IoRingTestAccess::processing(ring), 0);
+    EXPECT_EQ(IoRingTestAccess::outstanding(ring), 0);
+    ring.cqeHead.store(0);
+    ring.cqeTail.store(0);
+    ring.slots.dealloc(jobs[0].sqes[0].index);
   }
 }
 

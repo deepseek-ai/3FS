@@ -21,9 +21,8 @@ CoTask<void> IoRing::process(
     storage::client::StorageClient &storageClient,
     const storage::client::IoOptions &storageIo,
     UserConfig &userConfig,
-    std::function<CoTask<void>(std::vector<std::shared_ptr<RcInode>> &, const IoArgs *, const IoSqe *, int)>
-        &&lookupFiles,
-    std::function<void(std::vector<Result<lib::ShmBufForIO>> &, const IoArgs *, const IoSqe *, int)> &&lookupBufs) {
+    std::function<CoTask<void>(std::vector<std::shared_ptr<RcInode>> &, const std::vector<IoArgs> &)> &&lookupFiles,
+    std::function<void(std::vector<Result<lib::ShmBufForIO>> &, const std::vector<IoArgs> &)> &&lookupBufs) {
   static monitor::LatencyRecorder overallLatency("fuse_io.piov.overall",
                                                  monitor::TagSet{{monitor::TagKey::kMountName, mountName}});
   static monitor::LatencyRecorder prepareLatency("fuse_io.piov.prepare",
@@ -73,21 +72,39 @@ CoTask<void> IoRing::process(
 
     size_t iod = 0, totalBytes = 0;
 
+    // Check and use the same copy of the args.
+    auto &ioArgs = state.ioArgs;
+    ioArgs.resize(toProc);
+    for (int i = 0; i < toProc; ++i) {
+      if (inRing(sqes[i].index)) {
+        ioArgs[i] = ringSection[sqes[i].index];
+      } else {
+        res[i] = -static_cast<ssize_t>(StatusCode::kInvalidArg);
+      }
+    }
+
     auto &inodes = state.inodes;
     inodes.reserve(toProc);
-    co_await lookupFiles(inodes, ringSection, sqes.data(), toProc);
+    co_await lookupFiles(inodes, ioArgs);
 
     auto &bufs = state.bufs;
     bufs.reserve(toProc);
-    lookupBufs(bufs, ringSection, sqes.data(), toProc);
+    lookupBufs(bufs, ioArgs);
+
+    // IOs without args have looked up inode 0, which is the root.
+    for (int i = 0; i < toProc; ++i) {
+      if (res[i] < 0) {
+        XLOGF_EVERY_MS(ERR, 1000, "ioring {} sqe index {} out of range, entries {}", name, sqes[i].index, entries);
+        inodes[i].reset();
+      }
+    }
 
     InodeIoGate::WriteLocks writeLocks;
     if (!forRead_) {
       InodeIoGate::Gates gates;
       for (size_t i = 0; i < inodes.size(); ++i) {
         if (!inodes[i]) continue;
-        const auto &sqe = sqes[i];
-        auto id = InodeId(ringSection[sqe.index].fileIid);
+        auto id = InodeId(ioArgs[i].fileIid);
         if (std::none_of(gates.begin(), gates.end(), [&](const auto &entry) { return entry.first == id; })) {
           gates.emplace_back(id, &inodes[i]->ioGate);
         }
@@ -123,11 +140,14 @@ CoTask<void> IoRing::process(
     std::vector<size_t> blobIdx;
     for (int i = 0; i < toProc; ++i) {
       auto idx = (spt + i) % entries;
-      auto sqe = sqes[i];
 
-      XLOGF(DBG, "to proc idx {} proc tail {} sqe {}", idx, spt, sqe.index);
+      XLOGF(DBG, "to proc idx {} proc tail {} sqe {}", idx, spt, sqes[i].index);
 
-      const auto &args = ringSection[sqe.index];
+      if (res[i] < 0) {
+        continue;
+      }
+
+      const auto &args = ioArgs[i];
 
       XLOGF(DBG, "args {} buf off {}", (void *)&args, args.bufOff);
 
@@ -345,7 +365,7 @@ CoTask<void> IoRing::process(
         if (!slowReads.empty()) {
           InodeIoGate::Gates gates;
           for (const auto &piovArgs : slowReads) {
-            auto id = InodeId(ringSection[sqes[piovArgs.idx].index].fileIid);
+            auto id = InodeId(ioArgs[piovArgs.idx].fileIid);
             if (std::none_of(gates.begin(), gates.end(), [&](const auto &entry) { return entry.first == id; })) {
               gates.emplace_back(id, &inodes[piovArgs.idx]->ioGate);
             }
@@ -383,8 +403,7 @@ CoTask<void> IoRing::process(
           if (!inode || !writeTickets[i]) {
             continue;
           }
-          auto sqe = sqes[i];
-          auto off = ringSection[sqe.index].fileOff;
+          auto off = ioArgs[i].fileOff;
           auto r = res[i];
           // addWrite may enqueue a partial batch before failing, so once preparation
           // reaches it a failure still requires a storage length query.
