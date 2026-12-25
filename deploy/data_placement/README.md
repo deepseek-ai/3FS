@@ -213,6 +213,56 @@ admin_cli --cfg admin_cli.toml -- add-cr-ec-mapping \
 admin_cli --cfg admin_cli.toml -- list-cr-ec-mapping
 ```
 
+## Validating and diffing chain tables
+
+Before uploading chains, run [`validate_chain_table.py`](src/setup/validate_chain_table.py)
+against the CSVs produced by `gen_chain_table.py`. The tool checks CSV syntax,
+ChainId/TargetId bounds (`CHAIN_ID_MAX = 2^31-1`, `TARGET_ID_MAX = 2^63-1`),
+uniqueness, chain length, same-node fault-domain isolation, optional same-host
+isolation (consecutive node IDs grouped by `--nodes-per-host`, matching
+`gen_chain_table.py`'s `num_nodes_per_host`), chain-table references, and
+node/disk target balance.
+
+Target IDs use the same encoding as the generator:
+`[prefix][node_id(6 digits)][disk(3 digits)][target_index(2 digits)]`.
+
+```bash
+uv run python src/setup/validate_chain_table.py validate \
+    --chains "output/demo/DataPlacementModel-CR-v_5-b_10-r_6-k_3-λ_3-lb_1-ub_0/1001-1005/generated_chains.csv" \
+    --chain-table "output/demo/DataPlacementModel-CR-v_5-b_10-r_6-k_3-λ_3-lb_1-ub_0/1001-1005/generated_chain_table.csv" \
+    --nodes-per-host 1 \
+    --expected-chain-length 3 \
+    --max-node-imbalance 0
+```
+
+`--chain-table` is optional. When given, every `ChainId` in
+`generated_chain_table.csv` must exist in `generated_chains.csv`; unreferenced
+chains are reported as warnings. `--json` writes a structured report to stdout.
+The command exits `0` when there are no errors and `1` otherwise.
+
+Use `--nodes-per-host 2` (and `--node-id-begin` if node IDs do not start at the
+minimum observed ID) when each physical host runs multiple storage nodes, so a
+chain that places two targets on the same host is rejected.
+
+After cluster expansion or placement regeneration, diff two `generated_chains.csv`
+files to see added, removed, modified, and replica-reordered chains, plus
+per-node target-count deltas:
+
+```bash
+uv run python src/setup/validate_chain_table.py diff \
+    --old output/before/generated_chains.csv \
+    --new output/after/generated_chains.csv
+```
+
+`--fail-on-changes` exits `1` if any chain was added, removed, or modified
+(including replica reorder). `--json` emits the same summary counts
+(`unchanged_chains`, `added_chains`, `removed_chains`, `modified_chains`,
+`reordered_only_chains`, `targets_added`, `targets_removed`) with per-chain
+details.
+
+Both subcommands are also importable library functions (`validate_chain_table`,
+`diff_chain_tables`, `decode_target_id`).
+
 ## More documentation
 
 - [Choosing a placement solver](docs/solvers.md) covers solver options, automatic selection and solution ranking.
