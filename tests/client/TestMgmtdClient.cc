@@ -464,6 +464,43 @@ TEST_F(MgmtdClientTest, testRefreshRoutingInfoCallback) {
   }
 }
 
+TEST_F(MgmtdClientTest, testRoutingInfoListenerThrows) {
+  std::vector<net::Address> addresses = {ada};
+  struct StubFactory : public stubs::IStubFactory<mgmtd::IMgmtdServiceStub> {
+    std::unique_ptr<mgmtd::IMgmtdServiceStub> create(net::AddressList) {
+      auto stub = std::make_unique<mgmtd::DummyMgmtdServiceStub>();
+      stub->set_getPrimaryMgmtdFunc([](const mgmtd::GetPrimaryMgmtdReq &) {
+            return mgmtd::GetPrimaryMgmtdRsp::create(makePrimary(flat::NodeId(1), ada));
+          })
+          .set_getRoutingInfoFunc([](const mgmtd::GetRoutingInfoReq &req) {
+            flat::RoutingInfo ri;
+            ri.routingInfoVersion = flat::RoutingInfoVersion(req.routingInfoVersion + 1);
+            return mgmtd::GetRoutingInfoRsp::create(std::make_shared<flat::RoutingInfo>(std::move(ri)));
+          });
+      return stub;
+    }
+  };
+
+  MgmtdClient::Config config;
+  config.set_mgmtd_server_addresses(addresses);
+  config.set_enable_auto_refresh(false);
+  config.set_enable_auto_heartbeat(false);
+  MgmtdClient client("", std::make_unique<StubFactory>(), config);
+
+  int calls = 0;
+  client.addRoutingInfoListener("test", [&](std::shared_ptr<RoutingInfo>) {
+    if (++calls == 1) throw std::runtime_error("injected");
+  });
+
+  folly::coro::blockingWait([&]() -> CoTask<void> {
+    CO_START_CLIENT(client);
+    CO_ASSERT_ERROR(co_await client.refreshRoutingInfo(false), StatusCode::kUnknown);
+    CO_ASSERT_OK(co_await client.refreshRoutingInfo(false));
+  }());
+
+  ASSERT_EQ(calls, 2);
+}
+
 TEST_F(MgmtdClientTest, testDiscardIncompleteRoutingInfoDuringBootstrapping) {
   Machine::visitRecords.clear();
   Machine mc(flat::NodeId(3), {adj});
