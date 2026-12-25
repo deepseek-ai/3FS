@@ -40,14 +40,16 @@ class IsalErasureCodeHelper {
   /**
    * In-place encode.
    *
-   * @param data      Pointer to data region, must contain dataLength bytes at [0, dataLength).
-   *                  The region [dataLength, k*blockSize) will be zero-padded.
+   * @param data      Pointer to a writable data region containing dataLength bytes at
+   *                  [0, dataLength), with capacity for k*blockSize bytes. Missing
+   *                  bytes in the final data fragment are zero-padded in place.
    * @param dataLength Actual data length in bytes (must be > 0).
    * @param parityOut  Pointer to parity output region, must have space for m*blockSize bytes.
    *                   Will be overwritten by ISA-L.
    *
    * blockSize = ceil(dataLength / k).
-   * Zero memcpy — ISA-L reads from data and writes to parityOut directly.
+   * Complete data fragments are read directly by ISA-L. If the final fragment
+   * is partial, its missing bytes are zeroed in the data region before encoding.
    */
   Result<Void> encode(uint8_t *data, uint64_t dataLength, uint8_t *parityOut);
 

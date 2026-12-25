@@ -133,7 +133,9 @@ Result<Void> IsalErasureCodeHelper::encode(uint8_t *data, uint64_t dataLength, u
 
   uint32_t blkSize = calcBlockSize(dataLength, k_);
 
-  // Zero-pad the last data fragment if needed.
+  // ISA-L reads a complete block from each data pointer. The in-place API
+  // requires the caller to provide capacity for the complete data region, so
+  // zero the missing tail in that region before ISA-L reads it.
   uint64_t totalDataRegion = static_cast<uint64_t>(blkSize) * k_;
   if (totalDataRegion > dataLength) {
     std::memset(data + dataLength, 0, totalDataRegion - dataLength);
@@ -142,7 +144,8 @@ Result<Void> IsalErasureCodeHelper::encode(uint8_t *data, uint64_t dataLength, u
   // Build data pointers — point directly into the input buffer.
   const uint8_t *dataPtrs[256];
   for (uint32_t i = 0; i < k_; i++) {
-    dataPtrs[i] = data + i * blkSize;
+    auto offset = static_cast<uint64_t>(i) * blkSize;
+    dataPtrs[i] = data + offset;
   }
 
   // Build parity pointers — point directly into the output buffer.
