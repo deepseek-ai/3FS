@@ -130,7 +130,7 @@ class RemoveOp : public Operation<RemoveRsp> {
         .addField("name", entry.name)
         .addField("inode", entry.id)
         .addField("type", type)
-        .addField("owner", entry.dirAcl->uid)
+        .addField("owner", inode.acl.uid)
         .addField("nlink", inode.nlink - 1)
         .addField("user", req_.user.uid)
         .addField("host", req_.client.hostname)
