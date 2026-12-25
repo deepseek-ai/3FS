@@ -120,6 +120,7 @@ CoTryTask<GetLastConfigUpdateRecordRsp> NewCoreService::getLastConfigUpdateRecor
 }
 
 CoTryTask<ShutdownRsp> NewCoreService::shutdown(serde::CallContext &ctx, const ShutdownReq &req) {
+  CO_RETURN_ON_ERROR(co_await configAdminAuth_.authorize(req, ctx));
   CO_RETURN_ON_ERROR(suicide(req.graceful));
   co_return ShutdownRsp::create();
 }

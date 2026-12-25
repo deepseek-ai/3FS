@@ -6,7 +6,7 @@
 
 namespace hf3fs::core {
 
-CoTryTask<void> ConfigAdminAuth::authorize(const HotUpdateConfigReq &req, serde::CallContext &ctx) {
+CoTryTask<std::string> ConfigAdminAuth::authenticate(const flat::UserInfo &userInfo, serde::CallContext &ctx) {
   const auto cancellation = co_await folly::coro::co_current_cancellation_token;
   if (cancellation.isCancellationRequested()) co_return makeError(StatusCode::kInterrupted);
   const Duration maxBudget = 5_s;
@@ -18,21 +18,31 @@ CoTryTask<void> ConfigAdminAuth::authorize(const HotUpdateConfigReq &req, serde:
   if (!slot.tryWait()) co_return makeError(RPCCode::kRequestRefused, "Too many config authentication requests");
   if (!validate_) co_return makeError(RPCCode::kConnectFailed, "Config admin validator unavailable");
   const auto peerIP = socketPeerIP(ctx);
-  auto identity = co_await validate_(peerIP, req.userInfo, budget);
+  auto identity = co_await validate_(peerIP, userInfo, budget);
   if (cancellation.isCancellationRequested()) co_return makeError(StatusCode::kInterrupted);
   if (ctx.isExpired()) co_return makeError(RPCCode::kRequestExpired);
   if (RelativeTime::now() >= deadline) co_return makeError(RPCCode::kTimeout);
   CO_RETURN_ON_ERROR(identity);
   const auto *node = std::get_if<flat::NodeId>(&*identity);
   const auto *uid = std::get_if<flat::Uid>(&*identity);
-  XLOGF(CRITICAL,
-        "Hot update config requested: source_ip={} uid={} node_id={} claimed_uid={} render={} update={:?}",
-        peerIP ? folly::IPAddressV4::fromLong(peerIP).str() : "unknown",
-        uid ? std::to_string(uid->toUnderType()) : "unknown",
-        node ? std::to_string(node->toUnderType()) : "unknown",
-        req.userInfo.uid.toUnderType(),
-        req.render,
-        req.update);
+  co_return fmt::format("source_ip={} uid={} node_id={} claimed_uid={}",
+                        peerIP ? folly::IPAddressV4::fromLong(peerIP).str() : "unknown",
+                        uid ? std::to_string(uid->toUnderType()) : "unknown",
+                        node ? std::to_string(node->toUnderType()) : "unknown",
+                        userInfo.uid.toUnderType());
+}
+
+CoTryTask<void> ConfigAdminAuth::authorize(const HotUpdateConfigReq &req, serde::CallContext &ctx) {
+  auto caller = co_await authenticate(req.userInfo, ctx);
+  CO_RETURN_ON_ERROR(caller);
+  XLOGF(CRITICAL, "Hot update config requested: {} render={} update={:?}", *caller, req.render, req.update);
+  co_return Void{};
+}
+
+CoTryTask<void> ConfigAdminAuth::authorize(const ShutdownReq &req, serde::CallContext &ctx) {
+  auto caller = co_await authenticate(req.userInfo, ctx);
+  CO_RETURN_ON_ERROR(caller);
+  XLOGF(CRITICAL, "Shutdown requested: {} graceful={}", *caller, req.graceful);
   co_return Void{};
 }
 
