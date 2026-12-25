@@ -1,11 +1,14 @@
 #include "IovTable.h"
 
+#include <fcntl.h>
+#include <folly/File.h>
 #include <folly/experimental/coro/BlockingWait.h>
 #include <iostream>
 #include <sys/mman.h>
 
 #include "IoRing.h"
 #include "fbs/meta/Common.h"
+#include "fuse/IovFdRegister.h"
 
 namespace hf3fs::fuse {
 
@@ -163,19 +166,36 @@ Result<std::pair<VirtAttrs, std::shared_ptr<lib::ShmBuf>>> IovTable::addIov(cons
   auto iovaRes = parseKey(key);
   RETURN_ON_ERROR(iovaRes);
 
-  struct stat st;
-  auto statRes = memFd >= 0 ? fstat(memFd, &st) : stat(shmPath.c_str(), &st);
-  if (statRes == -1 || !S_ISREG(st.st_mode)) {
-    return makeError(StatusCode::kInvalidArg, "failed to stat shm path or it's not a regular file");
+  folly::File pathFd;
+  size_t shmSize = 0;
+  if (memFd >= 0) {
+    struct stat st;
+    if (fstat(memFd, &st) == -1 || !S_ISREG(st.st_mode)) {
+      return makeError(StatusCode::kInvalidArg, "failed to stat shm path or it's not a regular file");
+    }
+    shmSize = (size_t)st.st_size;
+  } else {
+    // path registration: open the named file ourselves and check the opened
+    // descriptor, without following a final symlink, so the daemon can only
+    // map (and later unlink) a shared-memory file of the caller's own --
+    // never an arbitrary host file it happens to be able to reach
+    int fd = ::open(shmPath.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+      return makeError(StatusCode::kInvalidArg, "failed to stat shm path or it's not a regular file");
+    }
+    pathFd = folly::File(fd, true);
+    auto sizeRes = checkPathIovFile(pathFd.fd(), ui.uid.toUnderType(), iovaRes->shared);
+    RETURN_ON_ERROR(sizeRes);
+    shmSize = *sizeRes;
   }
 
-  if (!st.st_size) {
+  if (!shmSize) {
     return makeError(StatusCode::kInvalidArg, "empty shm file");
-  } else if (iovaRes->blockSize > (size_t)st.st_size) {
+  } else if (iovaRes->blockSize > shmSize) {
     return makeError(StatusCode::kInvalidArg, "invalid block size set in shm key");
-  } else if (iovaRes->isIoRing && IoRing::ioRingEntries((size_t)st.st_size) <= 0) {
+  } else if (iovaRes->isIoRing && IoRing::ioRingEntries(shmSize) <= 0) {
     return makeError(StatusCode::kInvalidArg, "shm too small for an io ring");
-  } else if (iovaRes->isIoRing && iovaRes->ioDepth > IoRing::ioRingEntries((size_t)st.st_size)) {
+  } else if (iovaRes->isIoRing && iovaRes->ioDepth > IoRing::ioRingEntries(shmSize)) {
     return makeError(StatusCode::kInvalidArg, "invalid io batch size set in shm key");
   }
 
@@ -197,22 +217,16 @@ Result<std::pair<VirtAttrs, std::shared_ptr<lib::ShmBuf>>> IovTable::addIov(cons
     auto start = SteadyClock::now();
     auto uids = std::to_string(ui.uid.toUnderType());
 
-    lib::ShmBuf *buf = nullptr;
-    if (memFd >= 0) {
-      auto *mapped = mmap(nullptr, st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, memFd, 0);
-      if (mapped == MAP_FAILED) {
-        return makeError(ClientAgentCode::kIovShmFail, fmt::format("failed to map iov memory: {}", strerror(errno)));
-      }
-      buf = new lib::ShmBuf((uint8_t *)mapped, st.st_size, iovaRes->blockSize, iovaRes->id);
-      buf->path = shmPath;
-      buf->fdRegistered = true;
-    } else {
-      try {
-        buf = new lib::ShmBuf(shmPath, 0, st.st_size, iovaRes->blockSize, iovaRes->id, false);
-      } catch (const std::exception &e) {
-        return makeError(ClientAgentCode::kIovShmFail, std::string("failed to open/map shm for iov ") + e.what());
-      }
+    // map the descriptor that was checked above, by fd or by path: the
+    // mapping keeps the file alive after the descriptor is closed
+    const int mappedFd = memFd >= 0 ? memFd : pathFd.fd();
+    auto *mapped = mmap(nullptr, shmSize, PROT_READ | PROT_WRITE, MAP_SHARED, mappedFd, 0);
+    if (mapped == MAP_FAILED) {
+      return makeError(ClientAgentCode::kIovShmFail, fmt::format("failed to map iov memory: {}", strerror(errno)));
     }
+    lib::ShmBuf *buf = new lib::ShmBuf((uint8_t *)mapped, shmSize, iovaRes->blockSize, iovaRes->id);
+    buf->path = shmPath;
+    buf->fdRegistered = memFd >= 0;
 
     std::shared_ptr<lib::ShmBuf> shm(
         buf,

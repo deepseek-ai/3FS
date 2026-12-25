@@ -305,7 +305,8 @@ CoTask<void> IovsNode::releasedir(DirHandle &dh) {
         }
         if ((*res)->isIoRing) {
           d.iors.rmIoRing((*res)->iorIndex);
-        } else if (!(*res)->isShared && !(*res)->fdRegistered && ::unlink((*res)->path.c_str()) == 0) {
+        } else if (!(*res)->isShared && !(*res)->fdRegistered &&
+                   removeRegisteredShmFile((*res)->path, (*res)->user.toUnderType())) {
           XLOGF(INFO, "unlinked shm file {} left by dead pid {}", (*res)->path, dh.pid);
         }
       }

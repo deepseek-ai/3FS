@@ -6,6 +6,7 @@
 #include <sys/types.h>
 #include <utility>
 
+#include "common/utils/Path.h"
 #include "common/utils/Result.h"
 
 namespace hf3fs::fuse {
@@ -39,6 +40,21 @@ Result<folly::File> openCallerFd(pid_t tgid, pid_t tid, int fd, int flags);
 // caller's descriptor with its own credentials, so the owner check stands in
 // for the caller's write permission.
 Result<size_t> checkIovMemory(int fd, uid_t uid);
+
+// the same check for a path registration (the legacy /dev/shm protocol, and
+// a caller-chosen shm_path: hf3fs_iovcreate2): the daemon opens the named
+// file itself, so the opened descriptor is checked in place. Failures are
+// kInvalidArg rather than kNotSupported -- there is no other protocol to
+// fall back to. A shared registration names the owner's file, so `shared`
+// skips the owner check but not the filesystem check.
+Result<size_t> checkPathIovFile(int fd, uid_t uid, bool shared);
+
+// removes a path-registered shm file left by a dead owner. Only ever the
+// file itself, relative to its canonical parent directory, and only when it
+// is a regular tmpfs/hugetlbfs file owned by `ownerUid`; anything else (a
+// missing file, another user's file, a file on a real filesystem reached
+// directly or through a symlink) is left in place.
+bool removeRegisteredShmFile(const Path &path, uid_t ownerUid);
 
 // a doorbell: an anonymous pipe owned by `uid`; returns the pipe's identity
 Result<std::pair<dev_t, ino_t>> checkIovDoorbell(int fd, uid_t uid);
