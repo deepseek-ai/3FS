@@ -572,7 +572,7 @@ void ChunkEngine::batchPersistAndCommit(chunk_engine::Engine &engine, std::span<
           persistReqs.push_back(item->chunk.writing_chunk());
         }
       } else {
-        result.commitChainVer = job->commitChainVer();
+        result.commitChainVer = job->commitChainVer(*item);
         if (!item->isReadLock) {
           // Persist borrows a writing chunk. Commit transfers ownership to Rust.
           auto *chunk = item->chunk.releaseWritingChunk();
