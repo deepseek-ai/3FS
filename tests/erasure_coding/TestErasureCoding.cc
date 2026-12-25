@@ -450,6 +450,47 @@ TEST(TestIsalHelper, EncodeParityMatchesLiberasurecode) {
   }
 }
 
+TEST(TestIsalHelper, EncodeDoesNotWritePastInput) {
+  constexpr uint32_t k = 4;
+  constexpr uint32_t m = 2;
+  constexpr uint64_t dataLength = 9;
+  constexpr uint32_t blockSize = (dataLength + k - 1) / k;
+  constexpr uint8_t canary = 0xA5;
+
+  auto helperRes = IsalErasureCodeHelper::create(EncodingType::ISA_L_RS_CAUCHY, k, m);
+  ASSERT_OK(helperRes);
+
+  // Leave the bytes after dataLength writable so this test also works without
+  // ASAN. The old implementation overwrote these bytes while zero-padding.
+  std::vector<uint8_t> data(dataLength + (blockSize * k - dataLength), canary);
+  for (uint64_t i = 0; i < dataLength; i++) {
+    data[i] = static_cast<uint8_t>(i + 1);
+  }
+  std::vector<uint8_t> original(data.begin(), data.begin() + dataLength);
+  std::vector<uint8_t> parity(static_cast<size_t>(blockSize) * m, 0);
+
+  ASSERT_OK(helperRes->encode(data.data(), dataLength, parity.data()));
+
+  std::vector<uint8_t> paddedData(original);
+  paddedData.resize(static_cast<size_t>(blockSize) * k, 0);
+  std::vector<const uint8_t *> dataPtrs(k);
+  for (uint32_t i = 0; i < k; i++) {
+    dataPtrs[i] = paddedData.data() + static_cast<size_t>(i) * blockSize;
+  }
+  std::vector<uint8_t> expectedParity(parity.size(), 0);
+  std::vector<uint8_t *> parityPtrs(m);
+  for (uint32_t i = 0; i < m; i++) {
+    parityPtrs[i] = expectedParity.data() + static_cast<size_t>(i) * blockSize;
+  }
+  ASSERT_OK(helperRes->encode(blockSize, dataPtrs.data(), parityPtrs.data()));
+  EXPECT_EQ(parity, expectedParity);
+
+  EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.begin() + dataLength), original);
+  for (size_t i = dataLength; i < data.size(); i++) {
+    EXPECT_EQ(data[i], canary) << "input padding was modified at offset " << i;
+  }
+}
+
 TEST(TestIsalHelper, ReconstructMatchesLiberasurecode) {
   // Test reconstruct of every possible missing fragment with various (k, m) and data lengths.
   std::vector<EncodingType> types{EncodingType::ISA_L_RS_VAND, EncodingType::ISA_L_RS_CAUCHY};
