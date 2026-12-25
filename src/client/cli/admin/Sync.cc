@@ -1,9 +1,9 @@
 #include <cstdlib>
 #include <fmt/chrono.h>
-#include <folly/Conv.h>
 #include <folly/logging/xlog.h>
 #include <fstream>
 #include <optional>
+#include <string>
 
 #include "AdminEnv.h"
 #include "Stat.h"
@@ -70,8 +70,8 @@ CoTryTask<Dispatcher::OutputTable> handleSync(IEnv &ienv,
   for (auto inodeId : inodeIds) {
     auto res =
         co_await env.metaClientGetter()->sync(env.userInfo, inodeId, true, std::nullopt, std::nullopt, std::nullopt);
-    auto length = res ? res->asFile().length : -res.error().code();
-    table.push_back({inodeId.toHexString(), folly::to<std::string>(length)});
+    table.push_back(
+        {inodeId.toHexString(), res ? std::to_string(res->asFile().length) : std::to_string(-res.error().code())});
   }
 
   co_return table;
