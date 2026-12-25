@@ -17,6 +17,7 @@
 #include "common/utils/UtcTime.h"
 #include "common/utils/Uuid.h"
 #include "fdb/FDBKVEngine.h"
+#include "fdb/FDBRetryStrategy.h"
 #include "fdb/FDBTransaction.h"
 #include "fmt/core.h"
 #include "foundationdb/fdb_c_options.g.h"
@@ -381,6 +382,45 @@ TEST_F(TestFDBTransaction, CommitEndsTheAttemptUntilReset) {
     CO_ASSERT_TRUE((co_await txn->get(testKey)).hasError());
     txn->reset();
     CO_ASSERT_OK(co_await txn->get(testKey));
+  }());
+}
+
+TEST_F(TestFDBTransaction, OnErrorClearsStaleErrcodeAndDoesNotRetryCanceled) {
+  folly::coro::blockingWait([&]() -> CoTask<void> {
+    auto txn = engine_.createReadWriteTransaction();
+    auto &fdbTxn = dynamic_cast<FDBTransaction &>(*txn);
+    FDBRetryStrategy strategy;
+    CO_ASSERT_OK(strategy.init(&fdbTxn));
+
+    CO_ASSERT_OK(co_await txn->get(testKey2));
+    {
+      auto other = engine_.createReadWriteTransaction();
+      CO_ASSERT_OK(co_await other->set(testKey2, "unittest.conflict"));
+      CO_ASSERT_OK(co_await other->commit());
+    }
+    CO_ASSERT_OK(co_await txn->set(testKey2, testValue));
+    auto conflict = co_await txn->commit();
+    CO_ASSERT_ERROR(conflict, TransactionCode::kConflict);
+    EXPECT_NE(fdbTxn.errcode(), 0);
+
+    CO_ASSERT_OK(co_await strategy.onError(&fdbTxn, conflict.error()));
+    EXPECT_EQ(fdbTxn.errcode(), 0);
+
+    // Put a stale retryable errcode back on the transaction, then cancel it.
+    CO_ASSERT_OK(co_await txn->get(testKey2));
+    {
+      auto other = engine_.createReadWriteTransaction();
+      CO_ASSERT_OK(co_await other->set(testKey2, "unittest.conflict2"));
+      CO_ASSERT_OK(co_await other->commit());
+    }
+    CO_ASSERT_OK(co_await txn->set(testKey2, testValue));
+    auto conflict2 = co_await txn->commit();
+    CO_ASSERT_ERROR(conflict2, TransactionCode::kConflict);
+    EXPECT_NE(fdbTxn.errcode(), 0);
+    CO_ASSERT_OK(co_await txn->cancel());
+
+    CO_ASSERT_ERROR(co_await strategy.onError(&fdbTxn, Status(TransactionCode::kCanceled)), TransactionCode::kCanceled);
+    EXPECT_TRUE((co_await txn->get(testKey2)).hasError());
   }());
 }
 
