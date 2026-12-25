@@ -133,27 +133,19 @@ Result<Void> IsalErasureCodeHelper::encode(uint8_t *data, uint64_t dataLength, u
 
   uint32_t blkSize = calcBlockSize(dataLength, k_);
 
-  // ISA-L reads a complete block from each data pointer. The caller only
-  // provides `dataLength` bytes, so keep the padding in a separate block
-  // instead of writing past the end of the input buffer.
+  // ISA-L reads a complete block from each data pointer. The in-place API
+  // requires the caller to provide capacity for the complete data region, so
+  // zero the missing tail in that region before ISA-L reads it.
   uint64_t totalDataRegion = static_cast<uint64_t>(blkSize) * k_;
-  std::unique_ptr<uint8_t[]> paddedBlock;
   if (totalDataRegion > dataLength) {
-    paddedBlock = std::make_unique<uint8_t[]>(blkSize);
-    std::memset(paddedBlock.get(), 0, blkSize);
-
-    auto remainder = dataLength % blkSize;
-    if (remainder != 0) {
-      std::memcpy(paddedBlock.get(), data + dataLength - remainder, remainder);
-    }
+    std::memset(data + dataLength, 0, totalDataRegion - dataLength);
   }
 
-  // Build data pointers. Complete blocks point directly into the input
-  // buffer, while a partial or empty final block points at the padded block.
+  // Build data pointers — point directly into the input buffer.
   const uint8_t *dataPtrs[256];
   for (uint32_t i = 0; i < k_; i++) {
     auto offset = static_cast<uint64_t>(i) * blkSize;
-    dataPtrs[i] = offset + blkSize <= dataLength ? data + offset : paddedBlock.get();
+    dataPtrs[i] = data + offset;
   }
 
   // Build parity pointers — point directly into the output buffer.

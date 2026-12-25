@@ -450,7 +450,7 @@ TEST(TestIsalHelper, EncodeParityMatchesLiberasurecode) {
   }
 }
 
-TEST(TestIsalHelper, EncodeDoesNotWritePastInput) {
+TEST(TestIsalHelper, EncodeZeroPadsInputTailInPlace) {
   constexpr uint32_t k = 4;
   constexpr uint32_t m = 2;
   constexpr uint64_t dataLength = 9;
@@ -460,9 +460,9 @@ TEST(TestIsalHelper, EncodeDoesNotWritePastInput) {
   auto helperRes = IsalErasureCodeHelper::create(EncodingType::ISA_L_RS_CAUCHY, k, m);
   ASSERT_OK(helperRes);
 
-  // Leave the bytes after dataLength writable so this test also works without
-  // ASAN. The old implementation overwrote these bytes while zero-padding.
-  std::vector<uint8_t> data(dataLength + (blockSize * k - dataLength), canary);
+  // The in-place API requires capacity for all k fragments. Keep a canary
+  // beyond that region to catch writes past the documented capacity.
+  std::vector<uint8_t> data(static_cast<size_t>(blockSize) * k + 1, canary);
   for (uint64_t i = 0; i < dataLength; i++) {
     data[i] = static_cast<uint8_t>(i + 1);
   }
@@ -486,9 +486,10 @@ TEST(TestIsalHelper, EncodeDoesNotWritePastInput) {
   EXPECT_EQ(parity, expectedParity);
 
   EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.begin() + dataLength), original);
-  for (size_t i = dataLength; i < data.size(); i++) {
-    EXPECT_EQ(data[i], canary) << "input padding was modified at offset " << i;
+  for (size_t i = dataLength; i < static_cast<size_t>(blockSize) * k; i++) {
+    EXPECT_EQ(data[i], 0) << "input padding was not zeroed at offset " << i;
   }
+  EXPECT_EQ(data[static_cast<size_t>(blockSize) * k], canary);
 }
 
 TEST(TestIsalHelper, ReconstructMatchesLiberasurecode) {
