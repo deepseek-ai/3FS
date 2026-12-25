@@ -161,9 +161,16 @@ FOLLY_GNU_DISABLE_WARNING("-Wpedantic")
 FOLLY_POP_WARNING
 #undef ERROR
 
+bool isRetryableNotCommitted(fdb_error_t code) {
+  return fdb_error_predicate(FDB_ERROR_PREDICATE_RETRYABLE_NOT_COMMITTED, code) != 0;
+}
+
 uint32_t convertError(fdb_error_t code, Op op) {
   // see: Transaction::onError (foundationdb/fdbclient/NativeAPI.actor.cpp:7036)
   // see: fdb_error_predicate (foundationdb/bindings/c/fdb_c.cpp:71)
+  // FDB 7.1 (x86) and 7.3 (ARM64) disagree about whether 1078, 1223 and 2137 are
+  // retryable. The API version and error definitions are shared between both builds,
+  // so ask the linked client's predicate for these version-dependent codes.
   assert(code != 0);
   switch (code) {
     case error_code_not_committed:
@@ -175,12 +182,18 @@ uint32_t convertError(fdb_error_t code, Op op) {
     case error_code_proxy_memory_limit_exceeded:
       return TransactionCode::kResourceConstrained;
 
+    case error_code_grv_proxy_memory_limit_exceeded:
+      return isRetryableNotCommitted(code) ? TransactionCode::kResourceConstrained : TransactionCode::kFailed;
+
     case error_code_process_behind:
       return TransactionCode::kProcessBehind;
 
     case error_code_batch_transaction_throttled:
     case error_code_tag_throttled:
       return TransactionCode::kThrottled;
+
+    case error_code_proxy_tag_throttled:
+      return isRetryableNotCommitted(code) ? TransactionCode::kThrottled : TransactionCode::kFailed;
 
     case error_code_transaction_too_old:
       return TransactionCode::kTooOld;
@@ -196,8 +209,10 @@ uint32_t convertError(fdb_error_t code, Op op) {
       return TransactionCode::kCanceled;
 
     case error_code_database_locked:
-    case error_code_unknown_tenant:
       return TransactionCode::kRetryable;
+
+    case error_code_unknown_tenant:
+      return isRetryableNotCommitted(code) ? TransactionCode::kRetryable : TransactionCode::kFailed;
 
     case error_code_cluster_version_changed:
       return op == Op::Commit ? TransactionCode::kMaybeCommitted : TransactionCode::kRetryable;
