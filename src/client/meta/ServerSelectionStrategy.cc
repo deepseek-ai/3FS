@@ -186,7 +186,7 @@ Result<ServerSelectionStrategy::NodeInfo> BaseSelectionStrategy::select(const st
     }
     noMetaAfterSkip.addSample(1);
     XLOGF(WARN,
-          "meta::SeverSelection have no available nodes after skip nodes {}.",
+          "meta::ServerSelection has no available nodes after skipping nodes {}.",
           fmt::join(skipNodes.begin(), skipNodes.end(), ","));
   }
 
