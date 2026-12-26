@@ -25,6 +25,8 @@
 //!   paginated server-side and filtered by resource-specific query parameters.
 //! * Errors are `{"error": "<code>", "message": "..."}` with `400`, `404`,
 //!   `409`, `503` or `500`, and responses are never cached.
+//! * `GET /api/v1/metrics` is Prometheus text exposition format 0.0.4 of the
+//!   same cached cluster health as `/api/v1/clusters` (no live mgmtd RPCs).
 //!
 //! The routing-info snapshot is refreshed in the background every
 //! `refresh_interval_secs` (default 3s); API handlers never trigger RPCs to
@@ -53,6 +55,7 @@ pub mod dto;
 pub mod ec;
 pub mod gc;
 pub mod global;
+pub mod metrics;
 pub mod nodes;
 pub mod openapi;
 pub mod schemas;
@@ -232,6 +235,7 @@ pub fn router(state: Arc<WrappedState>) -> (Router, Arc<utoipa::openapi::OpenApi
     let api =
         OpenApiRouter::<Arc<WrappedState>>::with_openapi(openapi::base_document(&state.base_path))
             .merge(global::routes())
+            .merge(metrics::routes())
             .merge(nodes::routes())
             .merge(storages::routes())
             .merge(targets::routes())
