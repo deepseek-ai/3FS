@@ -49,13 +49,20 @@ impl DirEntry {
     pub fn new(entry: nix::dir::Entry) -> DirEntry {
         DirEntry {
             ino: entry.ino(),
-            ftype: entry.file_type().unwrap() as u8,
+            // `d_type` is `DT_UNKNOWN` for entries whose inode could not be
+            // filled in by readdir, so do not unwrap here: one unknown entry
+            // must not abort the whole scan.
+            ftype: Self::file_type_code(entry.file_type()),
             name: entry
                 .file_name()
                 .to_str()
                 .map(|str| str.to_string())
                 .unwrap_or_else(|_| format!("non-utf8-{:?}", entry.file_name())),
         }
+    }
+
+    fn file_type_code(file_type: Option<nix::dir::Type>) -> u8 {
+        file_type.map_or(0, |file_type| file_type as u8)
     }
 }
 
@@ -216,9 +223,7 @@ impl Trash {
     }
 
     fn check_item(entry: &nix::dir::Entry) -> Result<bool, String> {
-        if entry.file_type().unwrap() != nix::dir::Type::Directory {
-            return Err("not directory".to_string());
-        }
+        Self::check_type(entry.file_type())?;
         let name = entry.file_name().to_str();
         if name.is_err() {
             return Err("not utf8".to_string());
@@ -246,6 +251,17 @@ impl Trash {
                 Ok(now > expire_time)
             }
             _ => Err("invalid name".to_string()),
+        }
+    }
+
+    fn check_type(file_type: Option<nix::dir::Type>) -> Result<(), String> {
+        // `d_type` can be `DT_UNKNOWN` for entries whose inode could not be
+        // filled in by readdir. Treat those as unknown items and skip them
+        // instead of panicking, so that one bad entry does not stop the cleaner.
+        match file_type {
+            Some(nix::dir::Type::Directory) => Ok(()),
+            Some(_) => Err("not directory".to_string()),
+            None => Err("unknown file type".to_string()),
         }
     }
 
@@ -589,6 +605,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_check_item_unknown_dtype() {
+        assert_eq!(Trash::check_type(None), Err("unknown file type".to_string()));
+        assert_eq!(
+            Trash::check_type(Some(nix::dir::Type::File)),
+            Err("not directory".to_string())
+        );
+        assert_eq!(Trash::check_type(Some(nix::dir::Type::Directory)), Ok(()));
+        assert_eq!(DirEntry::file_type_code(None), 0);
     }
 }
 
