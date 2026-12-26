@@ -4,6 +4,7 @@
 #include <folly/executors/CPUThreadPoolExecutor.h>
 #include <folly/experimental/coro/Collect.h>
 #include <folly/experimental/coro/CurrentExecutor.h>
+#include <folly/experimental/coro/Invoke.h>
 #include <folly/experimental/coro/Sleep.h>
 
 #include "common/utils/BoundedQueue.h"
@@ -169,7 +170,12 @@ class CoroutinesPool : public CoroutinesPoolBase {
         XLOGF(ERR, "a coroutine in pool {} is stopped (exception: {})", fmt::ptr(this), result.exception().what());
         break;
       }
-      co_await handler(std::move(*result));
+      // co_invoke because a handler that is not itself a coroutine can throw before there is a task to await
+      auto handlerResult = co_await co_awaitTry(folly::coro::co_invoke(std::ref(handler), std::move(*result)));
+      if (UNLIKELY(handlerResult.hasException())) {
+        // keep the worker alive, as PriorityCoroutinePool does: workers that exit are never replaced
+        XLOGF(DFATAL, "pool {} handler has exception: {}", fmt::ptr(this), handlerResult.exception().what());
+      }
     }
   }
 
