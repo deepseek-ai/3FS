@@ -200,4 +200,22 @@ TEST_F(TestRealCacheStatPaths, PathExpressionsMatchUncachedResolution) {
 }
 
 }  // namespace
+TYPED_TEST(TestStat, DotDotChecksRealParentPermission) {
+  folly::coro::blockingWait([&]() -> CoTask<void> {
+    auto cluster = this->createMockCluster();
+    auto &meta = cluster.meta().getOperator();
+    auto parent = co_await meta.mkdirs({SUPER_USER, "private", p700, false});
+    CO_ASSERT_OK(parent);
+    auto child = co_await meta.mkdirs({SUPER_USER, "private/open", p755, false});
+    CO_ASSERT_OK(child);
+    CO_ASSERT_OK(co_await meta.create({SUPER_USER, "private/file", {}, O_RDONLY, p644}));
+
+    // a user holding the child's inode id must not get into its parent through ".."
+    const flat::UserInfo other{Uid(1234), Gid(1234), String()};
+    CO_ASSERT_ERROR(co_await meta.stat({other, PathAt(child->stat.id, "../file"), AtFlags()}), MetaCode::kNoPermission);
+    // and the failed walk must not leave a wrong ACL cached for the parent
+    CO_ASSERT_ERROR(co_await meta.stat({other, PathAt(parent->stat.id, "file"), AtFlags()}), MetaCode::kNoPermission);
+  }());
+}
+
 }  // namespace hf3fs::meta::server
