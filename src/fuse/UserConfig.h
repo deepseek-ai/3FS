@@ -74,6 +74,7 @@ class UserConfig {
 
  private:
   std::atomic<int> storageMaxConcXmit_;
+  std::atomic<bool> inSysConfigUpdate_{false};
   std::unique_ptr<ConfigCallbackGuard> onConfigUpdated_;
 };
 }  // namespace hf3fs::fuse

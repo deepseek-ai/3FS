@@ -158,5 +158,27 @@ TEST(TestFuseUserConfig, ConcurrentGlobalUpdatesPreserveConfigQueries) {
   EXPECT_FALSE(users.getConfig(user(7)).enable_read_cache());
 }
 
+TEST(TestFuseUserConfig, OnlyRootCanChangeSystemKeys) {
+  fuse::FuseConfig global;
+  ASSERT_OK(global.atomicallyUpdate(std::string_view("max_uid = 31"), false));
+  fuse::UserConfig users;
+  users.init(global);
+  ASSERT_ERROR(users.setConfig("sys.periodic_sync.enable", "false", {flat::Uid(7), flat::Gid(1), ""}),
+               MetaCode::kNoPermission);
+  ASSERT_OK(users.setConfig("sys.periodic_sync.enable", "false", {flat::Uid(0), flat::Gid(0), ""}));
+}
+
+TEST(TestFuseUserConfig, TransmissionLimitCannotBeDoubledRepeatedly) {
+  fuse::FuseConfig global;
+  ASSERT_OK(global.atomicallyUpdate(std::string_view("max_uid = 31"), false));
+  fuse::UserConfig users;
+  users.init(global);
+  const flat::UserInfo root{flat::Uid(0), flat::Gid(0), ""};
+  const char *key = "sys.storage.net_client.rdma_control.max_concurrent_transmission";
+  const auto base = global.storage().net_client().rdma_control().max_concurrent_transmission();
+  ASSERT_OK(users.setConfig(key, std::to_string(2 * base).c_str(), root));
+  ASSERT_ERROR(users.setConfig(key, std::to_string(4 * base).c_str(), root), StatusCode::kInvalidArg);
+}
+
 }  // namespace
 }  // namespace hf3fs::test
