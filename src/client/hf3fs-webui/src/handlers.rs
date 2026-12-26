@@ -1952,15 +1952,40 @@ pub struct CheckChunkParams {
 }
 
 pub async fn handle_chunk_check(Query(params): Query<CheckChunkParams>) -> Response {
-    let client = hf3fs_client::NodeClient::with_shared_http(
+    let parsed_endpoint = match reqwest::Url::parse(&params.endpoint) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => u,
+        _ => {
+            return axum::response::Response::builder()
+                .status(axum::http::StatusCode::BAD_REQUEST)
+                .header("Content-Type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"ok": false, "error": "invalid endpoint URL"}).to_string(),
+                ))
+                .unwrap();
+        }
+    };
+    static HTTP_CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    let http_client = match HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(30))
             .build()
-            .unwrap(),
-        params.endpoint.clone(),
-    )
-    .with_auth(params.auth_token.clone());
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(c) => c.clone(),
+        Err(err) => {
+            return axum::response::Response::builder()
+                .status(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+                .header("Content-Type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"ok": false, "error": err}).to_string(),
+                ))
+                .unwrap();
+        }
+    };
+    let client = hf3fs_client::NodeClient::with_shared_http(http_client, parsed_endpoint.to_string())
+        .with_auth(params.auth_token.clone());
     let result = client
         .check_chunk(
             params.chain_id,
