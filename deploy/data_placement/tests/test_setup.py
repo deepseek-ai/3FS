@@ -128,6 +128,19 @@ def verify_colocated_blocks(cr_chains: List[Chain], ec_chains: List[Chain], *,
 # Tests
 # ============================================================
 
+@pytest.mark.parametrize("chain_table_type", ["CR", "EC"])
+def test_generate_chains_rejects_unbalanced_matrix_rows(chain_table_type):
+  # All four groups have two members and there are eight entries in total.
+  # Splitting the sorted group IDs into pairs would move node 1's group 3 to node 2.
+  matrix = {(1, 1): True, (1, 2): True, (1, 3): True, (2, 4): True,
+            (3, 1): True, (3, 2): True, (4, 3): True, (4, 4): True}
+  with pytest.raises(ValueError, match="node 1 has 3 targets.*expected 2"):
+    generate_chains(
+      chain_table_type=chain_table_type, node_id_list=[101, 102, 103, 104],
+      num_nodes_per_host=1, num_disks_per_node=1, num_targets_per_disk=2,
+      target_id_prefix=10, chain_id_prefix=10, incidence_matrix=matrix)
+
+
 @pytest.mark.parametrize('num_nodes, num_disks_per_node, num_targets_per_disk, num_replicas', [(5, 10, 6, 2), (10, 10, 9, 3)])
 def test_generate_cr_chains(num_nodes: int, num_disks_per_node: int, num_targets_per_disk: int, num_replicas: int):
   model = DataPlacementModel(
