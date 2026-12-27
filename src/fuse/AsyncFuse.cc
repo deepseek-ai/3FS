@@ -3737,8 +3737,18 @@ CoTask<void> AsyncFuse::handleIoctl(fuse_req_t req,
         fuse_reply_err(req, EINVAL);
         break;
       }
-      auto pi = co_await inodeOf(ino);
-      auto inode = pi->inode.load()->inode;
+      // As with fallocate(), the fd must be open for writing: that open is where access was checked.
+      // Directory ioctls carry DirHandle, not FileHandle.
+      if ((flags & FUSE_IOCTL_DIR) || !fi || !fi->fh) {
+        fuse_reply_err(req, EBADF);
+        break;
+      }
+      auto *handle = reinterpret_cast<FileHandle *>(fi->fh);
+      if (!handle->rcinode || !handle->writeLease || !handle->rcinode->inode.load()->inode.isFile()) {
+        fuse_reply_err(req, EBADF);
+        break;
+      }
+      auto inode = handle->rcinode->inode.load()->inode;
       auto file = inode.asFile();
       auto chunkSize = file.layout.chunkSize;
       // Reject unaligned ranges before removing anything.

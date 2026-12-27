@@ -102,6 +102,34 @@ def test_unaligned_removes_nothing(test_dir, chunk_size, batch_chunks):
     check_file(path, num_chunks, chunk_size, set())
 
 
+def expect_ebadf(path, flags, ranges):
+    fd = os.open(path, flags)
+    try:
+        punch_hole(fd, ranges)
+        raise AssertionError(f"expected EBADF for {path}")
+    except OSError as e:
+        assert e.errno == errno.EBADF, e
+    finally:
+        os.close(fd)
+
+
+def test_needs_writable_fd(test_dir, chunk_size):
+    path = os.path.join(test_dir, "writable_fd")
+    write_file(path, 2, chunk_size)
+    expect_ebadf(path, os.O_RDONLY, [(0, chunk_size)])
+    check_file(path, 2, chunk_size, set())
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        punch_hole(fd, [(0, chunk_size)])
+    finally:
+        os.close(fd)
+    check_file(path, 2, chunk_size, {0})
+    # The daemon must reject a directory fd and still serve the mount.
+    for ranges in ([], [(0, 0)]):
+        expect_ebadf(test_dir, os.O_RDONLY | os.O_DIRECTORY, ranges)
+    os.listdir(test_dir)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("test_dir")
@@ -117,4 +145,5 @@ if __name__ == "__main__":
     assert chunk_size <= 1 << 20, f"use a small chunk size, got {chunk_size}"
     test_multi_round(args.test_dir, chunk_size, args.batch_chunks)
     test_unaligned_removes_nothing(args.test_dir, chunk_size, args.batch_chunks)
+    test_needs_writable_fd(args.test_dir, chunk_size)
     print("punch hole tests passed")
