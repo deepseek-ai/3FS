@@ -80,7 +80,7 @@ done
 
 # Reset only this test's user fixtures. A missing user trash directory must still
 # reject rmtree, even though the system trash directory always exists.
-sudo rm -rf "${MOUNT1}/trash/$(id -un)" "${MOUNT1}/trash/user-root" "${MOUNT1}/trash/user-1000"
+sudo rm -rf "${MOUNT1}/trash/$(id -un)" "${MOUNT1}/trash/user-root" "${MOUNT1}/trash/user-1000" "${MOUNT1}/trash/user-1001"
 mkdir -p ${MOUNT1}/test/subdir
 assert_fail 'yes | hf3fs_cli rmtree --expire 3hours ${MOUNT1}/test/subdir'
 check_exists "${MOUNT1}/test/subdir"
@@ -105,6 +105,9 @@ sudo chown 1000:1000 ${MOUNT1}/trash/user-1000
 sudo mkdir -p ${MOUNT1}/trash/user-1000/1d-20240801_1200-20240801_1300/data
 sudo mkdir -p ${MOUNT1}/trash/user-1000/1d-20240801_1200-20240801_1310/data
 sudo chown -R 1000:1000 ${MOUNT1}/trash/user-1000/1d-20240801_1200-20240801_1310
+# another user's directory, the group ID differs from the user ID
+sudo mkdir -p ${MOUNT1}/trash/user-1001/1d-20240801_1200-20240801_1300/data
+sudo chown -R 1001:1002 ${MOUNT1}/trash/user-1001
 
 sudo ${BINARY}/trash_cleaner --interval 0 --paths ${MOUNT1}/trash/
 test "$(stat -c %i "${MOUNT1}/trash")" = "${TRASH_INODE}"
@@ -138,6 +141,8 @@ check_exists ${MOUNT1}/trash/user-1000/
 # no permission to remove
 check_exists ${MOUNT1}/trash/user-1000/1d-20240801_1200-20240801_1300/data
 check_not_exists ${MOUNT1}/trash/user-1000/1d-20240801_1200-20240801_1310/data
+check_exists ${MOUNT1}/trash/user-1001/
+check_not_exists ${MOUNT1}/trash/user-1001/1d-20240801_1200-20240801_1300
 
 # test hf3fs cli
 sudo rm -rf ${MOUNT1}/root
