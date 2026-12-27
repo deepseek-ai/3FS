@@ -1687,6 +1687,10 @@ CoTryTask<Inode> MetaClientImpl::truncateImpl(const UserInfo &userInfo,
   }
 
   CHECK_FILE(inode);
+  // Meta only learns of a truncate from the sync below, after the chunks are gone.
+  if (inode.acl.iflags & FS_IMMUTABLE_FL) {
+    co_return makeError(MetaCode::kNoPermission, fmt::format("FS_IMMUTABLE_FL set on inode {}", inode.id));
+  }
   GET_RAW_ROUTING_INFO();
   FileOperation fop(*storage_, *rawRoutingInfo, userInfo, inode, recorder);
 
