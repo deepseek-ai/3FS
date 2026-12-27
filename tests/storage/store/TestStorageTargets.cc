@@ -304,16 +304,16 @@ class TestTargetRecovery : public ::testing::Test {
   std::unique_ptr<StorageTargets> targets_;
 };
 
-TEST_F(TestTargetRecovery, OnlyLastServingCommitsOnEnteringAReadyState) {
+TEST_F(TestTargetRecovery, OnlyLastServingCommitsOnBecomingServing) {
   const TargetId offline{1};
   const TargetId lastServing{2};
   const ChunkId offlineChunk{1, 1};
+  const ChunkId lastServingChunk{2, 1};
   ASSERT_OK(writePending(offline, offlineChunk));
+  ASSERT_OK(writePending(lastServing, lastServingChunk));
   for (auto state :
-       {flat::PublicTargetState::SERVING, flat::PublicTargetState::SYNCING, flat::PublicTargetState::WAITING}) {
+       {flat::PublicTargetState::WAITING, flat::PublicTargetState::SYNCING, flat::PublicTargetState::SERVING}) {
     SCOPED_TRACE(static_cast<int>(state));
-    const ChunkId lastServingChunk{2, static_cast<uint64_t>(state)};
-    ASSERT_OK(writePending(lastServing, lastServingChunk));
     ASSERT_OK(reopen());
     ASSERT_OK(
         targetMap_->updateRouting(routing(1, flat::PublicTargetState::OFFLINE, flat::PublicTargetState::LASTSRV)));
@@ -326,7 +326,11 @@ TEST_F(TestTargetRecovery, OnlyLastServingCommitsOnEnteringAReadyState) {
     ASSERT_OK(targetMap_->updateRouting(routing(2, state, state)));
     expectPending(offline, {offlineChunk});
     ASSERT_ERROR(target(offline)->queryChunk(offlineChunk), StorageCode::kChunkMetadataNotFound);
-    expectCommitted(lastServing, lastServingChunk, ChainVer{2});
+    if (state == flat::PublicTargetState::SERVING) {
+      expectCommitted(lastServing, lastServingChunk, ChainVer{2});
+    } else {
+      expectPending(lastServing, {lastServingChunk});
+    }
     for (auto chainId : {ChainId{1}, ChainId{2}}) {
       ASSERT_OK(targetMap_->getByChainId(VersionedChainId{chainId, ChainVer{2}}));
     }
