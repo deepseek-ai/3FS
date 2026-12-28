@@ -499,5 +499,36 @@ TEST_F(KvCacheLibInMemoryTest, ReadOptionsModes) {
   EXPECT_EQ(readData, writeData);
 }
 
+TEST(KvCacheLibInMemoryCopyPoolTest, CreateInMemoryClient) {
+  std::shared_ptr<KvCacheLibClient> client;
+  EXPECT_NO_THROW(client = KvCacheLibClient::createInMemory(0));
+  ASSERT_TRUE(client);
+  auto table = client->open_table("copy_pool_test");
+  ASSERT_TRUE(table);
+}
+
+TEST(KvCacheLibInMemoryCopyPoolTest, CopyPoolThreadCountIsValidGroupMultiple) {
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(0), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(1), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(4), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(7), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(8), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(9), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(12), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(15), 8u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(16), 16u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(24), 24u);
+  EXPECT_EQ(KvCacheLibInMemoryClient::copyPoolThreadCount(32), 32u);
+
+  for (uint32_t cpus = 0; cpus <= 128; ++cpus) {
+    const auto threads = KvCacheLibInMemoryClient::copyPoolThreadCount(cpus);
+    EXPECT_GE(threads, 8u) << "cpus=" << cpus;
+    EXPECT_EQ(threads % 8, 0u) << "cpus=" << cpus;
+    if (cpus >= 8) {
+      EXPECT_LE(threads, cpus) << "cpus=" << cpus;
+    }
+  }
+}
+
 }  // namespace
 }  // namespace hf3fs::kvcache::lib
