@@ -269,6 +269,43 @@ TEST_F(KvCacheLibInMemoryTest, CheckMetadata) {
   ASSERT_EQ(*author, "test");
 }
 
+TEST_F(KvCacheLibInMemoryTest, ReadPreservesUserAttrs) {
+  BlobKey key1{.key = toKey("attrs_blob1"), .root = toKey("root")};
+  BlobKey key2{.key = toKey("attrs_blob2"), .root = toKey("root")};
+
+  std::vector<uint8_t> data1(16, 0x11);
+  std::vector<uint8_t> data2(32, 0x22);
+  std::vector<WriteRequest> writes = {
+      {.key = key1,
+       .buf = makeBuf(data1.data(), data1.size()),
+       .dataLength = data1.size(),
+       .userAttrs = {{"model", "v1"}, {"layer", "0"}}},
+      {.key = key2,
+       .buf = makeBuf(data2.data(), data2.size()),
+       .dataLength = data2.size(),
+       .userAttrs = {{"model", "v2"}}},
+  };
+  auto written = table_->write(writes, 0);
+  ASSERT_EQ(written.size(), 2u);
+  ASSERT_OK(written[0]);
+  ASSERT_OK(written[1]);
+
+  std::vector<uint8_t> read1(data1.size(), 0);
+  std::vector<uint8_t> read2(data2.size(), 0);
+  std::vector<ReadRequest> reads = {
+      {.key = key1, .buf = makeBuf(read1.data(), read1.size()), .dataLength = read1.size()},
+      {.key = key2, .buf = makeBuf(read2.data(), read2.size()), .dataLength = read2.size()},
+  };
+  auto readResults = table_->read(reads, ReadOptions::withTimeout(0));
+  ASSERT_EQ(readResults.size(), 2u);
+  ASSERT_OK(readResults[0]);
+  ASSERT_OK(readResults[1]);
+  ASSERT_EQ(read1, data1);
+  ASSERT_EQ(read2, data2);
+  EXPECT_EQ(readResults[0]->meta.userAttrs, writes[0].userAttrs);
+  EXPECT_EQ(readResults[1]->meta.userAttrs, writes[1].userAttrs);
+}
+
 TEST(KvCacheLibConversionTest, MovesMetadataStorage) {
   hf3fs::kvcache::KvCacheBlobMeta meta;
   meta.length = 1024;
