@@ -284,6 +284,30 @@ std::vector<Op *> StorageClientImpl::selectRoutingTargetForOps(ClientRequestCont
       servingTargets = &filteredTargets;
     }
 
+    if constexpr (std::is_same_v<Op, ReadIO>) {
+      if (UNLIKELY(!op->mismatchedTargetIds.empty())) {
+        thread_local std::vector<SlimTargetInfo> otherTargets;
+        otherTargets.clear();
+
+        const auto &mismatched = op->mismatchedTargetIds;
+        std::copy_if(servingTargets->begin(),
+                     servingTargets->end(),
+                     std::back_inserter(otherTargets),
+                     [&](const SlimTargetInfo &target) {
+                       return std::find(mismatched.begin(), mismatched.end(), target.targetId) == mismatched.end();
+                     });
+        if (otherTargets.empty()) {
+          // The routing info has changed since the mismatch.
+          op->hasOtherTarget = false;
+          op->setErrorCode(Status(StorageClientCode::kChecksumMismatch, "no other target to read from"));
+          continue;
+        }
+        servingTargets = &otherTargets;
+      }
+      op->hasOtherTarget =
+          targetSelectionStrategy->selectAnyTarget() && !op->preferredTargetId && servingTargets->size() > 1;
+    }
+
     if (targetSelectionStrategy->selectAnyTarget()) {
       thread_local std::vector<SlimTargetInfo> reachableTargets;
       reachableTargets.clear();
