@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "client/kvcache/KvCacheClient.h"
+#include "client/kvcache/KvCachePrefixIndex.h"
 #include "client/mgmtd/MgmtdClient.h"
 #include "gc_worker/service/GcChainProcessor.h"
 #include "tests/GtestHelpers.h"
@@ -178,12 +179,14 @@ class GcUnknownTablesTest : public test::UnitTestFabric, public ::testing::Test 
   }
 
   GcChainSummary processChain(std::function<void(const GcWorkerEventTrace &)> traceLogCb = {},
-                              std::shared_ptr<const std::atomic<bool>> stopping = {}) {
+                              std::shared_ptr<const std::atomic<bool>> stopping = {},
+                              std::shared_ptr<std::vector<BlobChangeLog>> changes = {}) {
     GcContext context;
     context.nodeId = storageNodeIds_.front();
     context.traceLogCb = traceLogCb ? std::move(traceLogCb) : [](const GcWorkerEventTrace &) {};
     context.chainStatus = status_;
     context.stopping = std::move(stopping);
+    context.blobChangeLog = std::move(changes);
     context.currentWorkerGcTime = UtcClock::now();
     GcChainProcessor processor(*gcClient_, knownTables_, *locator_, config_, std::move(context));
     folly::coro::blockingWait(processor.processChain(firstChainId_, 1_MB));
@@ -462,7 +465,22 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   rule.set_capacity_ratio(0.0);
   ASSERT_TRUE(config_.set_gc_rules({rule}));
 
-  auto summary = processChain();
+  auto before = listBlobs("unknown");
+  ASSERT_EQ(before.size(), 3u);
+  std::sort(before.begin(), before.end(), [](const auto &a, const auto &b) { return a.key.depth < b.key.depth; });
+  KvCachePrefixIndex index;
+  std::vector<storage::ChunkId> path;
+  std::optional<KvCachePrefixIndex::Block> parent;
+  for (const auto &blob : before) {
+    path.push_back(blobKeyToChunkId(makePhysicalKey("unknown", blob.key.key)));
+    KvCachePrefixIndex::Block block{path.back(), blob.meta.etag};
+    ASSERT_TRUE(index.publish(block, parent ? &*parent : nullptr));
+    parent = block;
+  }
+  ASSERT_EQ(index.match(path), 3u);
+  auto changes = std::make_shared<std::vector<BlobChangeLog>>();
+  std::vector<GcWorkerEventTrace> events;
+  auto summary = processChain([&](const auto &event) { events.push_back(event); }, {}, changes);
   ASSERT_TRUE(summary.lastError.empty());
   EXPECT_FALSE(summary.deleteBoostActive);
   EXPECT_EQ(summary.deleteBoostEvictSizeLimit, 0u);
@@ -477,6 +495,21 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   auto stats = findTable(summary, "unknown");
   ASSERT_NE(stats, nullptr);
   // All three blobs violate the rule, but only one was actually removed.
+  std::erase_if(*changes, [](const auto &change) { return !change.isEviction; });
+  ASSERT_EQ(changes->size(), 1u);
+  const auto &evicted = changes->front();
+  EXPECT_EQ(evicted.table, "unknown");
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events.front().blobId, blobKeyToChunkId(makePhysicalKey("unknown", evicted.blobKey)));
+  const auto it =
+      std::find_if(before.begin(), before.end(), [&](const auto &b) { return b.key.key == evicted.blobKey; });
+  ASSERT_NE(it, before.end());
+  EXPECT_FALSE(events.front().etag.empty());
+  EXPECT_EQ(events.front().etag, it->meta.etag);
+  ASSERT_TRUE(index.invalidate(events.front().blobId, events.front().etag));
+  EXPECT_EQ(index.match(path), it->key.depth);
+  for (const auto &blob : remaining) EXPECT_NE(blob.key.key, evicted.blobKey);
+
   EXPECT_EQ(stats->blobCount, remaining.size());
   EXPECT_EQ(stats->totalSize, 512u);
   ASSERT_EQ(stats->blobCountBySize.size(), 1u);

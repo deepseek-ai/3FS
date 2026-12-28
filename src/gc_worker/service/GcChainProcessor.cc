@@ -802,20 +802,6 @@ CoTask<EvictResult> GcChainProcessor::evictByRules(
       });
     }
 
-    if (ctx_.blobChangeLog && !canRetain && config_.enable_evict()) {
-      // evicted blob
-      blobChangeLog.push_back(BlobChangeLog{
-          .blobKey = entry.blobKey.key,
-          .table = entry.table,
-          .eventTime = scanNow_,
-          .size = entry.size,
-          .priority = entry.priority,
-          .accessCount = entry.accessCount,
-          .blobType = entry.blobType,
-          .isEviction = true,
-      });
-    }
-
     if (canRetain) {
       for (const auto &rule : applicableRules) {
         rule->applyRetain(entry);
@@ -999,7 +985,23 @@ CoTask<EvictResult> GcChainProcessor::evictByRules(
     stats.accessCountSamples = scanned.accessCountSamples;
   }
   for (const auto &entry : allBlobs) {
-    if (entry.removed) continue;
+    if (entry.removed) {
+      // Collect confirmed evictions here, after all delete waves have joined.
+      // Concurrent flushEvictBatch tasks must not append to the same vector.
+      if (ctx_.blobChangeLog) {
+        ctx_.blobChangeLog->push_back(BlobChangeLog{
+            .blobKey = entry.blobKey.key,
+            .table = entry.table,
+            .eventTime = scanNow_,
+            .size = entry.size,
+            .priority = entry.priority,
+            .accessCount = entry.accessCount,
+            .blobType = entry.blobType,
+            .isEviction = true,
+        });
+      }
+      continue;
+    }
     auto &stats = retainedAccum.at(entry.table);
     stats.totalSize += entry.size;
     stats.blobCount++;
@@ -1089,6 +1091,7 @@ CoTask<EvictResult> GcChainProcessor::flushEvictBatch(flat::ChainId chainId, std
             .chainId = chainId,
             .blobId = kvcache::blobKeyToChunkId(kvcache::makePhysicalKey(physicalTable, e->blobKey.key)),
             .numDeleted = 1,
+            .etag = e->etag,
         });
       } else {
         // CAS mismatch (kStaleVersion) or other error — blob was modified since scan, skip.

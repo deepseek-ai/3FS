@@ -9,6 +9,7 @@
 #include "common/monitor/ScopedMetricsWriter.h"
 #include "fbs/meta/Schema.h"
 #include "fbs/storage/Common.h"
+#include "gc_worker/protocol/EventLog.h"
 #include "meta/event/Event.h"
 #include "tests/GtestHelpers.h"
 
@@ -227,6 +228,14 @@ TEST(TestStructuredTraceLog, MetaEventTraceRoundTrip) {
     }
     ASSERT_EQ(seen, binaryColumns.size());
   }
+}
+
+TEST(TestStructuredTraceLog, GcDeletePreservesBinaryVersion) {
+  using gc_worker::server::GcWorkerEventTrace;
+  std::vector<GcWorkerEventTrace> traces{GcWorkerEventTrace{.blobId = storage::ChunkId(std::string("b\0x", 3)),
+                                                            .numDeleted = 1,
+                                                            .etag = storage::ETag(std::string("a\0\xff", 3))}};
+  appendAndVerifyTraces(Path{"TestTraceRoundTrip.gc"}, traces);
 }
 
 TEST(TestStructuredTraceLog, StorageEventTraceRoundTrip) {

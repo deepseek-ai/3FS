@@ -19,6 +19,9 @@ struct GcWorkerEventTrace {
   SERDE_STRUCT_FIELD(chainId, flat::ChainId{});
   SERDE_STRUCT_FIELD(blobId, storage::ChunkId{});
   SERDE_STRUCT_FIELD(numDeleted, uint32_t{});
+  // Metadata version used by the successful conditional remove. A late
+  // GC_DELETE must not invalidate a new blob written under the same ID.
+  SERDE_STRUCT_FIELD(etag, storage::ETag{});
 };
 
 }  // namespace hf3fs::gc_worker::server
