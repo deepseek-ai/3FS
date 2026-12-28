@@ -37,13 +37,16 @@ Result<std::unique_ptr<Checker>> Checker::open(ReadFn read, std::string table, O
 
 Checker::KvCachePrefixCheck(ReadFn read, std::string table, Options options)
     : read_(std::move(read)),
-      table_(std::move(table)),
+      idPrefix_(blobKeyToChunkId(makePhysicalKey(table, "")).data()),
       options_(std::move(options)) {}
 
 Checker::~KvCachePrefixCheck() = default;
 
 Checker::Id Checker::id(const KvBlobReadReq &req) const {
-  return blobKeyToChunkId(makePhysicalKey(table_, req.key.key));
+  std::string bytes;
+  bytes.reserve(idPrefix_.size() + req.key.key.size());
+  bytes.append(idPrefix_).append(req.key.key);
+  return Id(std::move(bytes));
 }
 
 void Checker::rememberMiss(const Id &key) {
@@ -76,62 +79,84 @@ CoTryTask<size_t> Checker::check(Batch path, Timeout timeout) {
 
   auto match = [&] { return index_.match(path.size(), [&](size_t i) { return id(path[i]); }); };
   uint64_t ticket;
+  size_t base = 0;
+  std::optional<Index::Block> parent;
   std::vector<Id> keys;
   {
     std::lock_guard lock(mutex_);
-    auto n = match();
+    auto n = index_.size() ? match() : 0;
     if (n == path.size()) co_return n;
-    auto miss = missing_.find(id(path[n]));
-    if (miss != missing_.end() && Clock::now() < miss->second) co_return n;
+    if (!missing_.empty()) {
+      auto miss = missing_.find(id(path[n]));
+      if (miss != missing_.end() && Clock::now() < miss->second) co_return n;
+    }
+    // A capacity reset needs the whole path to rebuild the ancestors.
+    if (n && path.size() - n <= options_.maxBlocks - index_.size()) {
+      auto anchor = id(path[n - 1]);
+      auto version = index_.version(anchor);
+      if (!version) co_return size_t{0};
+      parent = Index::Block{std::move(anchor), std::move(*version)};
+      base = n;
+    }
     ticket = ++nextTicket_;
-    keys.reserve(path.size());
-    for (const auto &req : path) {
+    const auto suffix = path.subspan(base);
+    keys.reserve(suffix.size());
+    if (suffix.size() > pending_.bucket_count()) pending_.reserve(suffix.size());
+    for (const auto &req : suffix) {
       keys.push_back(id(req));
       pending_.insert_or_assign(keys.back(), Pending{ticket, {}});
     }
   }
-  SCOPE_EXIT {
+  auto cleanup = folly::makeGuard([&] {
     std::lock_guard lock(mutex_);
     for (const auto &key : keys) {
       auto it = pending_.find(key);
       if (it != pending_.end() && it->second.ticket == ticket) pending_.erase(it);
     }
-  };
+  });
 
-  // On a cold path use the same batched metadata CHECK as the native client.
-  // Never hold a directory lock across I/O.
-  auto results = co_await read_(path, true, timeout);
-  if (results.size() != path.size()) co_return makeError(StatusCode::kIOError, "incomplete metadata batch");
+  // Keep absolute depths and parent keys. No directory lock across I/O.
+  auto results = co_await read_(path.subspan(base), true, timeout);
+  if (results.size() != keys.size()) co_return makeError(StatusCode::kIOError, "incomplete metadata batch");
   std::lock_guard lock(mutex_);
+  // A concurrent GC, rewrite or capacity reset can detach the suffix.
+  if (parent && (index_.version(parent->id) != parent->etag || match() != base)) co_return match();
   for (size_t i = 0; i < keys.size(); ++i) {
     auto it = pending_.find(keys[i]);
     if (it == pending_.end() || it->second.ticket != ticket) co_return match();
     const auto &deleted = it->second.deleted;
     if (!deleted.empty() && results[i] && *results[i] && (*results[i])->meta.etag == deleted) co_return match();
+    pending_.erase(it);
   }
-  if (index_.size() + path.size() > options_.maxBlocks) {
+  cleanup.dismiss();
+  if (keys.size() > options_.maxBlocks - index_.size()) {
+    if (base) co_return match();
+    plans_ = {};
     index_ = {};
   }
-  std::optional<Index::Block> parent;
+  const bool fresh = !index_.size();
+  if (fresh) index_.reserve(keys.size());
   for (size_t i = 0; i < results.size(); ++i) {
-    const auto &result = results[i];
+    const auto depth = base + i;
+    auto &result = results[i];
     if (!result) co_return makeError(result.error());
     const auto &key = keys[i];
-    auto prior = index_.version(key);
+    auto prior = fresh ? std::nullopt : index_.version(key);
     if (prior && (!*result || (*result)->meta.etag != *prior)) {
+      plans_ = {};
       index_.invalidate(key, *prior);
     }
     if (!*result) {
       rememberMiss(key);
-      co_return i;
+      co_return depth;
     }
-    const auto &meta = (*result)->meta;
-    if (meta.root != root || meta.depth != i ||
-        (!meta.parentKey.empty() && (!i || meta.parentKey != path[i - 1].key.key))) {
+    auto &meta = (*result)->meta;
+    if (meta.root != root || meta.depth != depth ||
+        (!meta.parentKey.empty() && (!depth || meta.parentKey != path[depth - 1].key.key))) {
       co_return makeError(StatusCode::kInvalidArg, "metadata does not describe this prefix");
     }
-    missing_.erase(key);
-    Index::Block block{key, meta.etag};
+    if (!missing_.empty()) missing_.erase(key);
+    Index::Block block{std::move(keys[i]), std::move(meta.etag)};
     if (!index_.publish(block, parent ? &*parent : nullptr)) {
       co_return makeError(StatusCode::kInvalidArg, "missing version or inconsistent prefix");
     }
@@ -140,16 +165,33 @@ CoTryTask<size_t> Checker::check(Batch path, Timeout timeout) {
   co_return path.size();
 }
 
+std::shared_ptr<const Checker::Plan> Checker::readPlan(Batch path) {
+  std::lock_guard lock(mutex_);
+  auto sameKey = [&](const Index::Block &block, const KvBlobReadReq &req) {
+    return std::string_view(block.id.data()).substr(idPrefix_.size()) == req.key.key;
+  };
+  // The last key rejects other branches cheaply. Check every key as well
+  // so that a spliced request cannot borrow a valid path's snapshot.
+  for (const auto &plan : plans_) {
+    if (plan && plan->size() == path.size() && sameKey(plan->back(), path.back()) &&
+        std::equal(plan->begin(), plan->end(), path.begin(), sameKey))
+      return plan;
+  }
+  auto plan = std::make_shared<const Plan>(index_.plan(path.size(), [&](size_t i) { return id(path[i]); }));
+  if (plan->size() == path.size()) {
+    plans_[1] = std::move(plans_[0]);
+    plans_[0] = plan;
+  }
+  return plan;
+}
+
 CoTryTask<size_t> Checker::read(Batch path, Timeout timeout) {
   auto start = Clock::now();
   auto estimate = co_await check(path, timeout);
   CO_RETURN_ON_ERROR(estimate);
   if (!*estimate) co_return size_t{0};
-  std::vector<Index::Block> plan;
-  {
-    std::lock_guard lock(mutex_);
-    plan = index_.plan(*estimate, [&](size_t i) { return id(path[i]); });
-  }
+  auto snapshot = readPlan(path.first(*estimate));
+  const auto &plan = *snapshot;
   if (plan.empty()) co_return size_t{0};
   if (timeout && *timeout) {
     uint64_t elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
@@ -159,6 +201,7 @@ CoTryTask<size_t> Checker::read(Batch path, Timeout timeout) {
   auto results = co_await read_(path.first(plan.size()), false, timeout);
   std::lock_guard lock(mutex_);
   auto n = index_.confirm(plan, results);
+  if (n < plan.size()) plans_ = {};
   if (n < plan.size() && n < results.size()) {
     if (!results[n]) {
       if (!n) co_return makeError(results[n].error());
@@ -200,6 +243,7 @@ Result<size_t> Checker::poll() {
         // Also fence metadata calls for a block that was not yet published.
         fence(event.blobId, event.etag);
         if (index_.invalidate(event.blobId, event.etag)) {
+          plans_ = {};
           rememberMiss(event.blobId);
           ++invalidated;
         }

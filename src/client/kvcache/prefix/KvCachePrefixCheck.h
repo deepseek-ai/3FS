@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -43,16 +45,20 @@ class KvCachePrefixCheck {
  private:
   using Clock = std::chrono::steady_clock;
   using Id = storage::ChunkId;
+  using Plan = std::vector<KvCachePrefixIndex::Block>;
   KvCachePrefixCheck(ReadFn read, std::string table, Options options);
   Id id(const KvBlobReadReq &req) const;
+  std::shared_ptr<const Plan> readPlan(Batch path);
   void rememberMiss(const Id &key);
   void watch(std::stop_token stop);
 
   ReadFn read_;
-  const std::string table_;
+  const std::string idPrefix_;
   const Options options_;
   std::mutex mutex_;
   KvCachePrefixIndex index_;
+  // Two recent paths, owned independently of request buffers and index nodes.
+  std::array<std::shared_ptr<const Plan>, 2> plans_;
   std::unordered_map<Id, Clock::time_point> missing_;
   // Only cold lookups own tickets. A newer request for the same block
   // supersedes older completions without blocking other tables or roots.

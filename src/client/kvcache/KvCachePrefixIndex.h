@@ -73,6 +73,8 @@ class KvCachePrefixIndex {
 
   size_t size() const { return nodes_.size(); }
 
+  void reserve(size_t count) { nodes_.reserve(count); }
+
   std::optional<storage::ETag> version(const storage::ChunkId &id) const {
     auto it = nodes_.find(id);
     if (it == nodes_.end()) return std::nullopt;
