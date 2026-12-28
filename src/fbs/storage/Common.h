@@ -116,6 +116,8 @@ enum class FeatureFlags : uint32_t {
   CHECK_RDMA_BUFFER = 1024,
   // Ask the chain head to bypass request deduplication for the entire update batch.
   SKIP_DEDUPLICATION = 2048,
+  // for batch read in verify process: only return checksum mismatches, do not offline the disk.
+  KEEP_ONLINE_ON_CHECKSUM_MISMATCH = 4096,
 };
 
 enum class ReadFlags : uint8_t {

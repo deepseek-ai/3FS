@@ -589,6 +589,8 @@ CoTryTask<std::vector<VerifyWorker::Meta>> VerifyWorker::getChunkMetas(const Job
   BITFLAGS_SET(req.featureFlags, FeatureFlags::BYPASS_RDMAXMIT);
   if (job.isVerify()) {
     BITFLAGS_SET(req.featureFlags, FeatureFlags::FORCE_VERIFY_CHECKSUM);
+    // handleJob() decides whether to offline the target.
+    BITFLAGS_SET(req.featureFlags, FeatureFlags::KEEP_ONLINE_ON_CHECKSUM_MISMATCH);
   } else {
     BITFLAGS_SET(req.featureFlags, FeatureFlags::BYPASS_DISKIO);
     BITFLAGS_SET(req.featureFlags, FeatureFlags::IGNORE_TARGET_STATE);
