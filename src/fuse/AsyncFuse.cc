@@ -515,6 +515,9 @@ CoTryTask<uint64_t> flushWriteBuffer(const flat::UserInfo &user,
   }
   wb.len = 0;
   wb.pendingFinish = 0;
+  if (res.hasError() && ackedEnd) {
+    pi->droppedWriteError.record(res.error());
+  }
   CO_RETURN_ON_ERROR(res);
   co_return flush.truncateVer;
 }
@@ -904,8 +907,25 @@ CoTask<bool> flushAndSync(fuse_req_t req,
     if (issync || d.userConfig.getConfig(userInfo).flush_on_stat()) {
       auto lock = co_await pi->wbMtx.co_scoped_lock();
       auto wb = pi->writeBuf;
-      if (wb && wb->len && !co_await flushWriteBuffer(req, pi, *wb, wb->off + wb->len, observation)) {
+      auto flushed = !wb || !wb->len || co_await flushWriteBuffer(req, pi, *wb, wb->off + wb->len, observation);
+      std::optional<Status> dropped;
+      // Checked also after a failed flush, so that fsync does not return the same error twice. An interrupted fsync is
+      // repeated by the caller, so the error is kept for that call.
+      if (auto *fh = issync ? (FileHandle *)fi->fh : nullptr) {
+        dropped = pi->droppedWriteError.check(fh->droppedWriteErrorSeen);
+        const bool interrupted = !flushed && dropped && StatusCode::toErrno(dropped->code()) == EINTR;
+        if (syncType != SyncType::Flush && !interrupted) {
+          fh->droppedWriteErrorSeen = pi->droppedWriteError.count();
+        }
+      }
+      if (!flushed) {
         XLOGF(DBG, "flush buf failed");
+        co_return false;
+      }
+      if (dropped) {
+        // The error came from another request, so its EINTR or EACCES would be wrong here.
+        XLOGF(INFO, "ino {} lost buffered writes, returned to pid {}: {}", ino, fuse_req_ctx(req)->pid, *dropped);
+        observedReplyError(req, DroppedWriteError::toErrno(*dropped), observation);
         co_return false;
       }
     }
@@ -3701,7 +3721,9 @@ CoTask<void> AsyncFuse::handleIoctl(fuse_req_t req,
       }
       auto userInfo = d.requestUserInfo(req);
       auto pi = co_await inodeOf(ino);
-      auto res = co_await flushAndSync(req, linux_ino(ino), false, SyncType::ForceFsync, nullptr);
+      // Directory ioctls carry DirHandle, not FileHandle.
+      auto *file = fi && !(flags & FUSE_IOCTL_DIR) ? &*fi : nullptr;
+      auto res = co_await flushAndSync(req, linux_ino(ino), false, SyncType::ForceFsync, file);
       notify_inval_inode(ino);
       if (res) {
         fuse_reply_ioctl(req, 0, nullptr, 0);

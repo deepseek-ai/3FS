@@ -165,6 +165,32 @@ struct SmallAppendDetector {
   uint64_t streak = 0;                        // such appends in a row, see auto_lazy_eof_min_appends
 };
 
+// The last error that dropped acknowledged buffered writes. The failed flush returns it only to the request that
+// triggered it, which may belong to another process. Every file open at that time therefore reports it too, like
+// errseq_t in Linux. Calls are serialized by RcInode::wbMtx, except count().
+class DroppedWriteError {
+ public:
+  uint64_t count() const { return count_.load(std::memory_order_acquire); }
+
+  void record(const Status &error) {
+    error_ = error;
+    count_.fetch_add(1, std::memory_order_acq_rel);
+  }
+
+  // The error, if one was recorded after `seen`.
+  std::optional<Status> check(uint64_t seen) const {
+    if (seen == count()) return std::nullopt;
+    return error_;
+  }
+
+  // For a request other than the one that failed: not its EINTR or EACCES.
+  static int toErrno(const Status &error) { return StatusCode::toErrno(error.code()) == ENOSPC ? ENOSPC : EIO; }
+
+ private:
+  std::atomic<uint64_t> count_{0};
+  Status error_{StatusCode::kOK};
+};
+
 struct RcInode {
   struct DynamicAttr {
     uint64_t written = 0;
@@ -342,6 +368,7 @@ struct RcInode {
   folly::coro::Mutex syncMtx;
   std::shared_ptr<InodeWriteBuf> writeBuf;
   //  folly::atomic_shared_ptr<InodeWriteBuf> writeBuf;
+  DroppedWriteError droppedWriteError;
 
   CoroSynchronized<DynamicAttr> dynamicAttr;
   folly::coro::Mutex extendStripeLock;
@@ -587,6 +614,9 @@ struct FileHandle {
   bool fopenDirectIo = false;
   // This open in rcinode->userOpens.
   std::shared_ptr<void> userOpen{};
+  // droppedWriteError.count() at open, or at the last fsync that returned the error. close does not update it: other
+  // fds, maybe in another process, share the open file.
+  uint64_t droppedWriteErrorSeen = rcinode ? rcinode->droppedWriteError.count() : 0;
 };
 
 struct DirHandle {
