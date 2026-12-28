@@ -196,10 +196,16 @@ void AioReadJob::setResult(Result<uint32_t> lengthInfo) {
     auto checksumType = batch_.checksumType();
     auto needVerify = batch_.verifyAllFragments() || batch_.recalculateChecksum();
     auto fullChunkRead = (readIO_.offset == 0 && *lengthInfo == state_.chunkLen);
+    // Without a checksum the client cannot verify the data, so verify every fragment here.
+    // Hot chunk cache entries were already verified when they were cached.
+    auto verifyForClient = checksumType == ChecksumType::NONE && !state_.cacheEntry;
 
-    if (checksumType == ChecksumType::CRC32C && (state_.localbuf.valid() || state_.cacheEntry) &&
+    if ((checksumType == ChecksumType::CRC32C || verifyForClient) && (state_.localbuf.valid() || state_.cacheEntry) &&
         batch_.checkFragmentChecksums() && !state_.cachePopulate && hasFragmentChecksums()) {
-      checkFragmentChecksums(lengthInfo, needVerify, alignedBuffer());
+      checkFragmentChecksums(lengthInfo, needVerify || verifyForClient, alignedBuffer());
+      if (verifyForClient) {
+        result_.checksum = ChecksumInfo{};
+      }
     } else {
       if (fullChunkRead && needVerify && !state_.cachePopulate) {
         auto realChecksum = ChecksumInfo::create(state_.chunkChecksum.type, buffer());

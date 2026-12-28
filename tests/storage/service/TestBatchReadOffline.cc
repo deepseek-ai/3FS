@@ -119,6 +119,66 @@ TEST_F(TestBatchReadOffline, ChecksumMismatchOfflinesAllTargetsOnDisk) {
   EXPECT_EQ(countImportantEvent(samples, "TargetOffline"), 2);
 }
 
+TEST_F(TestBatchReadOffline, FragmentsAreVerifiedWhenClientRequestsNoChecksum) {
+  auto &server = *storageServers_.front();
+  auto &storageConfig = const_cast<StorageOperator::Config &>(StorageServerHelper::components(server).config.storage());
+  storageConfig.set_verify_all_fragments(false);
+  auto &targetMap = TargetMapHelper::targetMap(server);
+
+  const auto chunkId = ChunkId{5, 1};
+  std::vector<uint8_t> data(setupConfig_.chunk_size(), 0xA5);
+  ASSERT_TRUE(writeToChunks(firstChainId_, chunkId, ChunkId{5, 2}, data));
+
+  auto targetResult = targetMap.getByChainId(VersionedChainId{firstChainId_}, true);
+  ASSERT_OK(targetResult);
+  auto target = *targetResult;
+  auto &storageTargets = StorageTargetsHelper::storageTargets(server);
+  auto &engine = const_cast<chunk_engine::Engine &>(*storageTargets.engines().at(target->storageTarget->diskIndex()));
+
+  BatchReadReq req;
+  // One read inside a fragment, and one that covers both fragments.
+  for (auto [offset, length] : {std::pair{4096U, 4096U}, std::pair{0U, uint32_t(data.size())}}) {
+    req.payloads.emplace_back();
+    req.payloads.back().key = GlobalKey{target->vChainId, chunkId};
+    req.payloads.back().offset = offset;
+    req.payloads.back().length = length;
+  }
+  req.checksumType = ChecksumType::NONE;
+  BITFLAGS_SET(req.featureFlags, FeatureFlags::BYPASS_RDMAXMIT);
+
+  net::Client::Config messengerConfig;
+  client::StorageMessenger messenger(messengerConfig);
+  ASSERT_OK(messenger.start("TestReadWithoutChecksum"));
+  auto serverAddress = server.groups().front()->addressList().front();
+  auto rsp = folly::coro::blockingWait(messenger.batchRead(serverAddress, req));
+  ASSERT_OK(rsp);
+  ASSERT_EQ(rsp->results.size(), 2);
+  for (size_t i = 0; i < rsp->results.size(); ++i) {
+    ASSERT_RESULT_EQ(req.payloads[i].length, rsp->results[i].lengthInfo);
+    EXPECT_EQ(rsp->results[i].checksum, ChecksumInfo{});
+  }
+
+  std::string key;
+  key.reserve(sizeof(target->prefixId) + chunkId.data().size());
+  key.append(reinterpret_cast<const char *>(&target->prefixId), sizeof(target->prefixId));
+  key.append(chunkId.data());
+  std::string error;
+  const auto *rawChunk = engine.get_raw_chunk(ChunkEngine::toSlice(key), error);
+  ASSERT_TRUE(error.empty()) << error;
+  ASSERT_NE(rawChunk, nullptr);
+  auto releaseChunk = folly::makeGuard([&] { engine.release_raw_chunk(rawChunk); });
+  const auto fdAndOffset = rawChunk->fd_and_offset();
+  const uint8_t corruptedByte = data.front() ^ 0xFF;
+  ASSERT_EQ(::pwrite(fdAndOffset.normal_fd, &corruptedByte, 1, fdAndOffset.offset + 4096), 1);
+
+  rsp = folly::coro::blockingWait(messenger.batchRead(serverAddress, req));
+  ASSERT_OK(rsp);
+  ASSERT_EQ(rsp->results.size(), 2);
+  ASSERT_ERROR(rsp->results[0].lengthInfo, StorageCode::kChecksumMismatch);
+  ASSERT_ERROR(rsp->results[1].lengthInfo, StorageCode::kChecksumMismatch);
+  EXPECT_TRUE(TargetMapHelper::checkLocalTargetState(server, flat::LocalTargetState::OFFLINE));
+}
+
 TEST_F(TestBatchReadOffline, IncomingWriteChecksumMismatchIsNotTreatedAsDiskCorruption) {
   auto &collector = monitor::Monitor::getDefaultInstance().getCollector();
   std::vector<monitor::Sample> samples;
