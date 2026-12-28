@@ -116,7 +116,10 @@ PYBIND11_MODULE(hf3fs_py_fuse_io, m) {
 
   m.def(
       "force_fsync",
-      [](int fd) { return ioctl(fd, hf3fs::lib::fuse::HF3FS_IOC_FSYNC); },
+      [](int fd) {
+        py::gil_scoped_release release;
+        return ioctl(fd, hf3fs::lib::fuse::HF3FS_IOC_FSYNC);
+      },
       py::arg("fd"),
       R"(
         强制刷新文件长度，使得下次 stat 操作返回正确的文件长度
