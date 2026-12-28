@@ -1361,6 +1361,26 @@ if section_enabled read_hole_zerofill; then
     mkdir -p "${MOUNT1}/${ZEROFILL_DIR}"
     # Small chunks keep files of a few chunks cheap.
     ${ADMIN_CLI} set-layout "${ZEROFILL_DIR}" --chain-table-id 1 --stripe-size 3 --chunk-size 64KB
+    date && echo "### test admin fill-zero"
+    FILL_ZERO_FILE="${ZEROFILL_DIR}/admin_fill_zero"
+    if ${ADMIN_CLI} fill-zero --dry-run "${FILL_ZERO_FILE}"; then
+        echo "fill-zero --dry-run succeeded on a missing file"
+        exit 1
+    fi
+    test ! -e "${MOUNT1}/${FILL_ZERO_FILE}"
+    truncate -s 256K "${MOUNT1}/${FILL_ZERO_FILE}"
+    # storage_main.toml rejects writes, but not reads, from clients that do not use the Blob backend.
+    if ${BINARY}/admin_cli --cfg ${CONFIG}/admin_cli.toml --config.storage_client.implementation_type=RPC -- \
+        fill-zero "${FILL_ZERO_FILE}" > "${LOG}/fill-zero-rejected.log" 2>&1; then
+        echo "fill-zero succeeded although storage rejected the writes"
+        exit 1
+    fi
+    grep "InvalidArg" "${LOG}/fill-zero-rejected.log"
+    ${ADMIN_CLI} fill-zero "${FILL_ZERO_FILE}"
+    ${ADMIN_CLI} fill-zero --dry-run "${FILL_ZERO_FILE}" > "${LOG}/fill-zero-dry-run.log"
+    if grep "find hole" "${LOG}/fill-zero-dry-run.log"; then
+        exit 1
+    fi
     # Two mounts with read_hole_zerofill: buffered writes and the page cache on the
     # first, unbuffered writes and FOPEN_DIRECT_IO opens on the second. Each one
     # writes, and the other opens the files after the writer's fsync or close.
