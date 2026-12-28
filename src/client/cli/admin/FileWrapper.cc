@@ -1,5 +1,7 @@
 #include "FileWrapper.h"
 
+#include <cstring>
+
 #include "common/net/ib/RDMABuf.h"
 #include "common/utils/Result.h"
 
@@ -9,8 +11,6 @@ namespace {
 auto rdmabufPool = net::RDMABufPool::create(256_MB, 1024);
 
 }  // namespace
-
-static constexpr std::array<uint8_t, 16_MB> zeros{};
 
 Result<std::vector<Block>> FileWrapper::prepareBlocks(size_t offset, size_t end, const flat::RoutingInfo &routingInfo) {
   auto chunkSize = file().layout.chunkSize;
@@ -146,8 +146,11 @@ CoTryTask<storage::ChecksumInfo> FileWrapper::readFile(AdminEnv &env,
                                        succLength);
             }
             auto needFill = readIO.length - succLength;
+            auto *hole = readIO.data + succLength;
+            // Pooled buffers keep old contents, and this one is written to `out` and hashed below.
+            std::memset(hole, 0, needFill);
             CO_RETURN_AND_LOG_ON_ERROR(readIO.result.checksum.combine(
-                storage::ChecksumInfo::create(storage::ChecksumType::CRC32C, zeros.data(), needFill),
+                storage::ChecksumInfo::create(storage::ChecksumType::CRC32C, hole, needFill),
                 needFill));
             succLength = readIO.length;
           } else {
