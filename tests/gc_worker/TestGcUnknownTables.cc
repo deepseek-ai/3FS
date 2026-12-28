@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "client/kvcache/KvCacheClient.h"
-#include "client/kvcache/KvCachePrefixIndex.h"
 #include "client/mgmtd/MgmtdClient.h"
 #include "gc_worker/service/GcChainProcessor.h"
 #include "tests/GtestHelpers.h"
@@ -465,19 +464,6 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   rule.set_capacity_ratio(0.0);
   ASSERT_TRUE(config_.set_gc_rules({rule}));
 
-  auto before = listBlobs("unknown");
-  ASSERT_EQ(before.size(), 3u);
-  std::sort(before.begin(), before.end(), [](const auto &a, const auto &b) { return a.key.depth < b.key.depth; });
-  KvCachePrefixIndex index;
-  std::vector<storage::ChunkId> path;
-  std::optional<KvCachePrefixIndex::Block> parent;
-  for (const auto &blob : before) {
-    path.push_back(blobKeyToChunkId(makePhysicalKey("unknown", blob.key.key)));
-    KvCachePrefixIndex::Block block{path.back(), blob.meta.etag};
-    ASSERT_TRUE(index.publish(block, parent ? &*parent : nullptr));
-    parent = block;
-  }
-  ASSERT_EQ(index.match(path), 3u);
   auto changes = std::make_shared<std::vector<BlobChangeLog>>();
   std::vector<GcWorkerEventTrace> events;
   auto summary = processChain([&](const auto &event) { events.push_back(event); }, {}, changes);
@@ -501,13 +487,7 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   EXPECT_EQ(evicted.table, "unknown");
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events.front().blobId, blobKeyToChunkId(makePhysicalKey("unknown", evicted.blobKey)));
-  const auto it =
-      std::find_if(before.begin(), before.end(), [&](const auto &b) { return b.key.key == evicted.blobKey; });
-  ASSERT_NE(it, before.end());
-  EXPECT_FALSE(events.front().etag.empty());
-  EXPECT_EQ(events.front().etag, it->meta.etag);
-  ASSERT_TRUE(index.invalidate(events.front().blobId, events.front().etag));
-  EXPECT_EQ(index.match(path), it->key.depth);
+  EXPECT_EQ(evicted.size, 256u);
   for (const auto &blob : remaining) EXPECT_NE(blob.key.key, evicted.blobKey);
 
   EXPECT_EQ(stats->blobCount, remaining.size());

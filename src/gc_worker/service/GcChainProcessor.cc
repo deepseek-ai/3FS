@@ -1091,7 +1091,6 @@ CoTask<EvictResult> GcChainProcessor::flushEvictBatch(flat::ChainId chainId, std
             .chainId = chainId,
             .blobId = kvcache::blobKeyToChunkId(kvcache::makePhysicalKey(physicalTable, e->blobKey.key)),
             .numDeleted = 1,
-            .etag = e->etag,
         });
       } else {
         // CAS mismatch (kStaleVersion) or other error — blob was modified since scan, skip.
