@@ -585,6 +585,14 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
     }
   }
 
+  // Validate the padded data and parity layout before Step 1 makes the old blob invisible.
+  // Only slice the buffer here. Encoding still waits for the metadata update to succeed.
+  auto parityBufs = storage::client::blob::tailParityBufs(encodingArgs, blob.dataLength, blob.buffer);
+  if (!parityBufs) {
+    // The transaction retry loop treats the storage client code as permanent.
+    co_return makeError(StorageClientCode::kInvalidArg, parityBufs.error().message());
+  }
+
   // Step 1: Atomic operation — delete existing chunks + create GcChunk (skipped on resume).
   // Resume case: our own previous Step 1 already built & persisted this GcChunk (implicit
   // implicitEtag==newEtag, or per-blob pendingGroup tagged newEtag) and removed MetaChunk/DataChunk.
@@ -655,7 +663,11 @@ CoTask<Result<KvWriteRsp>> KvCacheClient::writeEC(KvExecutionContextWrapper &con
   // At this point blob is invisible (MetaChunk deleted or never existed)
 
   // Step 2: EC encode
-  auto fragments = ecEncode(blob.dataLength, encodingArgs, blob.buffer);
+  auto fragments = storage::client::blob::encodeFragments(encodingArgs,
+                                                          blob.dataLength,
+                                                          blob.buffer,
+                                                          std::move(*parityBufs),
+                                                          ChecksumType::CRC32C);
   CO_RETURN_ON_ERROR(fragments);
 
   // Step 3: Write EC fragments (with retry logic).
