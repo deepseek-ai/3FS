@@ -7,6 +7,30 @@ pub struct WritingHolder {
     pub is_remove: bool,
 }
 
+/// Identity of the client request that prepared a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingRequest {
+    pub client_low: u64,
+    pub client_high: u64,
+    pub request_id: u64,
+}
+
+impl PendingRequest {
+    pub fn is_identified(&self) -> bool {
+        (self.client_low != 0 || self.client_high != 0) && self.request_id != 0
+    }
+}
+
+impl From<&ChunkMeta> for PendingRequest {
+    fn from(meta: &ChunkMeta) -> Self {
+        Self {
+            client_low: meta.last_client_low,
+            client_high: meta.last_client_high,
+            request_id: meta.last_request_id,
+        }
+    }
+}
+
 pub type WritingList = FastDashMap<Bytes, FastHashMap<Bytes, WritingHolder>>;
 
 pub struct WritingChunk {

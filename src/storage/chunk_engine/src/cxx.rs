@@ -189,6 +189,10 @@ impl WritingChunk {
         &self.chunk
     }
 
+    fn raw_is_remove(&self) -> bool {
+        self.is_remove
+    }
+
     fn set_chain_ver(&mut self, chain_ver: u32) {
         self.chunk.set_chain_ver(chain_ver);
     }
@@ -632,6 +636,39 @@ impl Engine {
             Err(e) => {
                 error.push_str(&e.to_string());
                 Box::default()
+            }
+        }
+    }
+
+    fn raw_pending_request(&self, chunk_id: &[u8], request: &mut ffi::RawPendingRequest) -> bool {
+        let Some(pending) = self.pending_request(chunk_id) else {
+            return false;
+        };
+        *request = ffi::RawPendingRequest {
+            client_low: pending.client_low,
+            client_high: pending.client_high,
+            request_id: pending.request_id,
+        };
+        true
+    }
+
+    fn query_pending_raw_batch(&self, chunk_id: &[u8]) -> Box<RawChunks> {
+        Box::new(RawChunks {
+            vec: self.pending_batch(chunk_id),
+        })
+    }
+
+    fn reopen_pending_raw_chunk(
+        &self,
+        chunk_id: &[u8],
+        error: Pin<&mut CxxString>,
+    ) -> *mut WritingChunk {
+        match self.reopen_pending_chunk(chunk_id) {
+            Ok(Some(chunk)) => Box::into_raw(Box::new(chunk)),
+            Ok(None) => std::ptr::null_mut(),
+            Err(e) => {
+                error.push_str(&e.to_string());
+                std::ptr::null_mut()
             }
         }
     }
@@ -1098,6 +1135,14 @@ pub mod ffi {
         last_client_high: u64,
     }
 
+    /// Identity of the client request that prepared a pending write.
+    #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+    struct RawPendingRequest {
+        client_low: u64,
+        client_high: u64,
+        request_id: u64,
+    }
+
     /// Logical positions ordered by the committed key's inverted-byte ordering.
     #[repr(u8)]
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1421,6 +1466,21 @@ pub mod ffi {
             error: Pin<&mut CxxString>,
         ) -> Box<RawChunks>;
 
+        /// Returns false if the chunk has no pending write.
+        fn raw_pending_request(&self, chunk_id: &[u8], request: &mut RawPendingRequest) -> bool;
+
+        /// Aborted writes of the request that prepared the pending write of this chunk.
+        fn query_pending_raw_batch(&self, chunk_id: &[u8]) -> Box<RawChunks>;
+
+        /// Take over an aborted write under the exclusive lock of its chunk. The result is
+        /// owned like the one of update_raw_chunk and is already persisted. Returns null
+        /// without an error if there is no pending write.
+        fn reopen_pending_raw_chunk(
+            &self,
+            chunk_id: &[u8],
+            error: Pin<&mut CxxString>,
+        ) -> *mut WritingChunk;
+
         /// Discard pending writes for an exact configured prefix after a successful open.
         /// Call only after deciding to abandon recovery, with exclusive startup access,
         /// before normal writes or background maintenance. Check error before the count.
@@ -1494,6 +1554,7 @@ pub mod ffi {
         /// Return the access_count of the chunk.
         fn raw_access_count(&self) -> u32;
         fn raw_chunk(&self) -> *const Chunk;
+        fn raw_is_remove(&self) -> bool;
         fn set_chain_ver(&mut self, chain_ver: u32);
     }
 
