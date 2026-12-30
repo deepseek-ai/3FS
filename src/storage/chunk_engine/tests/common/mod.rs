@@ -40,3 +40,15 @@ extern "C" fn raise_nofile_soft_limit() {
         }
     }
 }
+
+/// Returns true if `result` failed only because the filesystem holding the test
+/// directory has no FIEMAP support (e.g. tmpfs), so the caller can skip the test.
+/// Set `TMPDIR` to a directory on ext4 or xfs to run these tests.
+#[allow(dead_code)] // Not every test crate that includes this module reads extents.
+pub fn fiemap_unsupported<T, E: std::fmt::Display>(result: &Result<T, E>) -> bool {
+    let unsupported = matches!(result, Err(e) if e.to_string().contains("FIEMAP not supported"));
+    if unsupported {
+        eprintln!("skipped: the test directory's filesystem does not support FIEMAP");
+    }
+    unsupported
+}

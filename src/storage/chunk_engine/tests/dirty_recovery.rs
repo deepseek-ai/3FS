@@ -98,7 +98,11 @@ fn check_pending_data_recovery(case: PendingWrite) {
     // startup setting: recovering the old prefix can mark the same block as
     // written before the appended bytes have been checked.
     let force_verify = !matches!(case, PendingWrite::Append);
-    let err = engine.check_dirty_chunks_on_load(force_verify).unwrap_err();
+    let result = engine.check_dirty_chunks_on_load(force_verify);
+    if common::fiemap_unsupported(&result) {
+        return;
+    }
+    let err = result.unwrap_err();
     assert!(matches!(err, Error::ChecksumMismatch(_)), "{err:?}");
     // A failed startup check must keep the marker so a later attempt cannot
     // silently accept and commit the corrupt pending write.

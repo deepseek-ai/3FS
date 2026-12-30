@@ -323,10 +323,14 @@ fn restart_advances_epoch_and_preserves_markers_until_dirty_recovery_succeeds() 
         config.create = false;
         let engine = Engine::open(&config).unwrap();
         assert_eq!(engine.count_dirty_chunks().unwrap(), 1);
-        assert!(matches!(
-            engine.check_dirty_chunks_on_load(true),
-            Err(Error::ChecksumMismatch(_))
-        ));
+        let result = engine.check_dirty_chunks_on_load(true);
+        if common::fiemap_unsupported(&result) {
+            return;
+        }
+        assert!(
+            matches!(result, Err(Error::ChecksumMismatch(_))),
+            "{result:?}"
+        );
         assert_eq!(engine.count_dirty_chunks().unwrap(), 1);
         assert_eq!(
             raw_value(&engine.meta_store, &MetaKey::writing_chunk_key(ID)),
