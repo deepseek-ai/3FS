@@ -2367,10 +2367,18 @@ exit:
   co_return std::min(numQueryResults, numChunksToProcess);
 }
 
-CoTask<IOResult> StorageOperator::doTruncate(ServiceRequestContext &requestCtx,
+// A prepared version records the request that wrote it. The operations of a batched RPC are independent requests.
+static ServiceRequestContext withOperationTag(const ServiceRequestContext &rpcCtx,
+                                              const MessageTag &tag,
+                                              uint32_t retryCount) {
+  return {rpcCtx.requestType, tag, retryCount, rpcCtx.userInfo, rpcCtx.debugFlags, rpcCtx.callContext};
+}
+
+CoTask<IOResult> StorageOperator::doTruncate(ServiceRequestContext &rpcCtx,
                                              const TruncateChunkOp &op,
                                              flat::UserInfo userInfo,
                                              uint32_t featureFlags) {
+  auto requestCtx = withOperationTag(rpcCtx, op.tag, op.retryCount);
   auto recordGuard = storageDoTruncateRecoder.record();
   UpdateIO updateIO{0 /*offset*/,
                     op.chunkLen,
@@ -2419,10 +2427,11 @@ CoTask<IOResult> StorageOperator::doTruncate(ServiceRequestContext &requestCtx,
   co_return updateRes;
 }
 
-CoTask<IOResult> StorageOperator::doRemove(ServiceRequestContext &requestCtx,
+CoTask<IOResult> StorageOperator::doRemove(ServiceRequestContext &rpcCtx,
                                            const RemoveChunksOp &op,
                                            flat::UserInfo userInfo,
                                            uint32_t featureFlags) {
+  auto requestCtx = withOperationTag(rpcCtx, op.tag, op.retryCount);
   auto recordGuard = storageDoRemoveRecoder.record();
   // this method requires that the chunk id range specifies one chunk
   assert(op.chunkIdRange.begin == op.chunkIdRange.end);
@@ -3172,11 +3181,12 @@ CoTryTask<BatchCopyRsp> StorageOperator::batchCopy(ServiceRequestContext &reques
   co_return rsp;
 }
 
-CoTask<IOResult> StorageOperator::doCopy(ServiceRequestContext &requestCtx,
+CoTask<IOResult> StorageOperator::doCopy(ServiceRequestContext &rpcCtx,
                                          const CopyIO &copyIO,
                                          const net::TransportPtr &tr,
                                          flat::UserInfo userInfo,
                                          uint32_t featureFlags) {
+  auto requestCtx = withOperationTag(rpcCtx, copyIO.tag, copyIO.retryCount);
   auto recordGuard = storageDoCopyRecorder.record();
   XLOGF(DBG1,
         "Received copy request {} with tag {} to chunk {} on {}",
