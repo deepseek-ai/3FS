@@ -81,7 +81,8 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
                                                       const UpdateReq &req,
                                                       TargetPtr &target,
                                                       CommitContext &commitCtx,
-                                                      bool allowOutdatedChainVer /* = true */) {
+                                                      bool allowOutdatedChainVer /* = true */,
+                                                      std::optional<Duration> totalTime /* = std::nullopt */) {
   auto startTime = RelativeTime::now();
   auto recordGuard = reliableForwardRecorder.record();
 
@@ -97,7 +98,7 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
 
   ExponentialBackoffRetry retry(config_.retry_first_wait().asMs(),
                                 config_.retry_max_wait().asMs(),
-                                config_.retry_total_time().asMs());
+                                totalTime.value_or(config_.retry_total_time()).asMs());
   std::optional<IOResult> lastAdmissionRejection;
   for (uint32_t retryCount = 0; !stopped_; ++retryCount) {
     auto waitTime = retry.getWaitTime();
@@ -156,6 +157,11 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
       }
       recordGuard.reportWithCode(code);
       co_return ioResult;
+    }
+
+    // A successor normally refuses these before it prepares anything. Other errors can hide a commit down the chain.
+    if (!admissionRejected && code != StorageClientCode::kRoutingVersionMismatch) {
+      commitCtx.mayBeCommitted = true;
     }
 
     // A replica that already persisted the update retries in place within its forwarding budget.
@@ -274,13 +280,25 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
     }
   }
 
-  auto needsSyncRead = [&](const UpdateIO &payload) {
+  // Without RDMA the successor cannot read the chunk from here, so its content is sent inline.
+  bool sendInline = false;
+  LIST_FOREACH(commit, commitCtx) {
+    if (commit->fullImage) {
+      auto addrs = target.getSuccessorAddrs();
+      sendInline = addrs && std::none_of(addrs->begin(), addrs->end(), [](auto &addr) { return addr.isRDMA(); });
+      break;
+    }
+  }
+
+  auto needsSyncRead = [&](const UpdateIO &payload, const CommitContext &commit) {
+    if (commit.fullImage) {
+      return !payload.isRemove();
+    }
     return isSyncing && !payload.isRemove() && !payload.isReadLock() &&
            (req.options.isSyncing || payload.isTruncate() || payload.isExtend() ||
             (payload.isWrite() && (payload.offset != 0 || payload.length != payload.chunkSize)));
   };
-  uint32_t bufCount16MiB = 0;
-  uint32_t bufCount64MiB = 0;
+  BufferPool::PreAllocation preAllocation{};
   LIST_FOREACH_ZIP(payload, updateReq.payload, commit, commitCtx) {
     payload->rdmabuf = commit->remoteBuf;
     payload->key.vChainId.chainVer = target.vChainId.chainVer;
@@ -290,7 +308,7 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
       // through commit. A syncing successor may not have this chunk yet.
       payload->expectedTag = ETag{};
       payload->inlinebuf.data.clear();
-    } else if (isSyncing && !payload->isRemove()) {
+    } else if ((isSyncing || commit->fullImage) && !payload->isRemove()) {
       // An ordinary overwrite can retain a suffix beyond the caller's chunkSize.
       // Size the full-image read and the successor's write from the prepared version.
       if (const auto *chunk = commit->chunk.chunk(); chunk && chunk->raw_meta().len > payload->chunkSize) {
@@ -298,16 +316,20 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
       }
     }
 
-    if (needsSyncRead(*payload)) {
-      if (payload->chunkSize <= 16_MB) {
-        ++bufCount16MiB;
+    if (needsSyncRead(*payload, *commit)) {
+      if (commit->fullImage && payload->chunkSize <= 16_MB) {
+        // Pack the chunks of a batch. A read can be rounded up past the chunk by less than a checksum fragment.
+        preAllocation.add(std::min<uint32_t>(payload->chunkSize + 64_KB, 16_MB));
+      } else if (payload->chunkSize <= 16_MB) {
+        ++preAllocation.bufCount16MiB;
       } else {
-        ++bufCount64MiB;
+        ++preAllocation.bufCount64MiB;
       }
     }
   }
-  auto allocationResult =
-      co_await components_.rdmabufPool.allocate(bufCount16MiB, bufCount64MiB, BufferPool::AllocationType::Update);
+  auto allocationResult = co_await components_.rdmabufPool.allocate(preAllocation.bufCount16MiB,
+                                                                    preAllocation.bufCount64MiB,
+                                                                    BufferPool::AllocationType::Update);
   if (UNLIKELY(!allocationResult)) {
     co_return list_make_error(req.payload, makeError(std::move(allocationResult.error())));
   }
@@ -316,14 +338,14 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
   auto &storageOperator = components_.storageOperator;
   UserQosLimiter::DiskRatesSnapshot diskRates;
   bool chargeSyncReads = false;
-  if (bufCount16MiB != 0 || bufCount64MiB != 0) {
+  if (preAllocation.bufCount16MiB != 0 || preAllocation.bufCount64MiB != 0) {
     diskRates = storageOperator.userQosLimiter_.diskRatesSnapshot();
     chargeSyncReads =
         UserQosLimiter::rateEnabled(UserQosLimiter::Op::kRead, target.storageTarget->diskIndex(), diskRates);
   }
 
   LIST_FOREACH_ZIP(payload, updateReq.payload, commit, commitCtx) {
-    if (needsSyncRead(*payload)) {
+    if (needsSyncRead(*payload, *commit)) {
       auto recordGuard = sycingReadRecorder.record();
 
       // read the entire chunk.
@@ -382,6 +404,9 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
 
       if (batch.front().inlineData()) {
         payload->flags = UpdateFlags::InlineChunk;
+      } else if (commit->fullImage && !isSyncing) {
+        // Replace the old version like a syncing write does, including a longer tail.
+        payload->flags = UpdateFlags::PutChunk;
       }
 
       // clear the inline data since the update is built from full chunk read
@@ -393,7 +418,12 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
       }
       payload->offset = 0;
       payload->length = length;
-      payload->rdmabuf = readBuf.first(length).toRemoteBuf();
+      if (commit->fullImage && sendInline) {
+        payload->rdmabuf = {};
+        payload->inlinebuf.data.assign(readBuf.ptr(), readBuf.ptr() + length);
+      } else {
+        payload->rdmabuf = readBuf.first(length).toRemoteBuf();
+      }
       payload->checksum = readResult.checksum;
       payload->updateType = UpdateType::WRITE;
       payload->accessTimestamp = readResult.accessTimestamp;

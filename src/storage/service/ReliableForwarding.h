@@ -45,7 +45,8 @@ class ReliableForwarding {
                                     const UpdateReq &req,
                                     TargetPtr &target,
                                     CommitContext &commitCtx,
-                                    bool allowOutdatedChainVer = true);
+                                    bool allowOutdatedChainVer = true,
+                                    std::optional<Duration> totalTime = std::nullopt);
 
   CoTryTask<void> retryResyncChunk(const Target &target,
                                    const std::atomic<bool> &workerStopping,

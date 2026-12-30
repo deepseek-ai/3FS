@@ -375,6 +375,10 @@ TEST_P(TestUpdateReadLock, MixedBatchPreservesReadResultsAndReplicatesWrites) {
 }
 
 TEST_P(TestUpdateReadLock, TailTimestampRejectionDiscardsPendingBatchWrites) {
+  // The rejection has to come from the first attempt. After a timeout the outcome is unknown and the write is kept.
+  for (auto &config : serverConfigs_) {
+    config.reliable_forwarding().set_retry_first_wait(10_s);
+  }
   const ChunkId overwritten(17, 1);
   const ChunkId created(17, 2);
   const ChunkId guard(17, 3);
@@ -421,6 +425,10 @@ TEST_P(TestUpdateReadLock, TailTimestampRejectionDiscardsPendingBatchWrites) {
 }
 
 TEST_P(TestUpdateReadLock, NoSpaceDiscardsPendingWriteOnCurrentRoute) {
+  // The rejection has to come from the first attempt. After a timeout the outcome is unknown and the write is kept.
+  for (auto &config : serverConfigs_) {
+    config.reliable_forwarding().set_retry_first_wait(10_s);
+  }
   const ChunkId chunk(18, 1);
   auto &full = StorageServerHelper::components(*storageServers_.back());
   ASSERT_OK(full.checkWorker.stopAndJoin());

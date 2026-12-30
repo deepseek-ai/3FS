@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <rocksdb/statistics.h>
+#include <set>
 #include <string_view>
 
 #include "chunk_engine/src/cxx.rs.h"
@@ -145,6 +146,14 @@ struct ChunkEngine {
     out.timestamp = UtcTime::fromMicroseconds(in.timestamp);
     out.lastRequestId = RequestId{in.last_request_id};
     out.lastClientUuid = Uuid::from(in.last_client_low, in.last_client_high);
+  }
+
+  static std::string makeKey(const ChunkId &chunkId, PrefixId prefixId) {
+    std::string key;
+    key.reserve(sizeof(prefixId) + chunkId.data().size());
+    key.append((const char *)&prefixId, sizeof(prefixId));
+    key.append(chunkId.data());
+    return key;
   }
 
   static rust::Slice<const uint8_t> toSlice(const std::string &key) {
@@ -355,6 +364,46 @@ struct ChunkEngine {
           std::string_view{(const char *)chunkId.data() + sizeof(chainId), chunkId.length() - sizeof(chainId)}));
     }
     return out;
+  }
+
+  // Identity of the request that prepared the pending write of this chunk, if there is one.
+  static std::optional<MessageTag> pendingRequest(chunk_engine::Engine &engine,
+                                                  const ChunkId &chunkId,
+                                                  PrefixId prefixId) {
+    chunk_engine::RawPendingRequest request{};
+    if (LIKELY(!engine.raw_pending_request(toSlice(makeKey(chunkId, prefixId)), request))) {
+      return std::nullopt;
+    }
+    return MessageTag{ClientId{Uuid::from(request.client_low, request.client_high)}, RequestId{request.request_id}};
+  }
+
+  // Chunks whose aborted writes were prepared by the same request as the one of this chunk.
+  static std::set<ChunkId> pendingBatch(chunk_engine::Engine &engine, const ChunkId &chunkId, PrefixId prefixId) {
+    auto chunks = engine.query_pending_raw_batch(toSlice(makeKey(chunkId, prefixId)));
+    std::set<ChunkId> out;
+    for (size_t i = 0; i < chunks->len(); ++i) {
+      auto id = chunks->chunk_id(i);
+      out.emplace(std::string_view{(const char *)id.data() + sizeof(prefixId), id.length() - sizeof(prefixId)});
+    }
+    return out;
+  }
+
+  // Take over the aborted write of a chunk whose exclusive lock is held. Releasing the holder without a commit
+  // leaves the write pending.
+  static Result<Void> reopenPending(chunk_engine::Engine &engine,
+                                    const ChunkId &chunkId,
+                                    PrefixId prefixId,
+                                    ChunkHolder &holder) {
+    std::string error;
+    auto *chunk = engine.reopen_pending_raw_chunk(toSlice(makeKey(chunkId, prefixId)), error);
+    if (UNLIKELY(!error.empty())) {
+      return makeError(StorageCode::kChunkVersionMismatch, std::move(error));
+    }
+    if (UNLIKELY(chunk == nullptr)) {
+      return makeError(StorageCode::kChunkMetadataNotFound, "chunk has no pending write");
+    }
+    holder.set(&engine, chunk);
+    return Void{};
   }
 
   // The caller must quiesce foreground operations in this namespace until recovery finishes.

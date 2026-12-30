@@ -1,8 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <folly/concurrency/ConcurrentHashMap.h>
+#include <folly/container/EvictingCacheMap.h>
 #include <folly/executors/CPUThreadPoolExecutor.h>
+#include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string_view>
@@ -12,6 +16,7 @@
 #include "client/mgmtd/IMgmtdClientForServer.h"
 #include "client/mgmtd/RoutingInfo.h"
 #include "client/storage/StorageMessenger.h"
+#include "client/storage/UpdateChannelAllocator.h"
 #include "common/net/Server.h"
 #include "common/net/Transport.h"
 #include "common/net/ib/IBSocket.h"
@@ -22,6 +27,7 @@
 #include "common/utils/LockManager.h"
 #include "common/utils/NicBandwidthLimiter.h"
 #include "common/utils/Semaphore.h"
+#include "common/utils/Shards.h"
 #include "fbs/storage/Common.h"
 #include "storage/aio/AioReadWorker.h"
 #include "storage/service/BufferPool.h"
@@ -72,6 +78,9 @@ class StorageOperator {
     CONFIG_HOT_UPDATED_ITEM(sync_start_max_concurrency, 16u);
     CONFIG_HOT_UPDATED_ITEM(sync_start_compression_level, 1);
     CONFIG_HOT_UPDATED_ITEM(write_max_concurrency, 4096u);
+    // Forwarding budget for completing one pending update, left by an earlier failure, before a new client update
+    // of the same chunks is prepared.
+    CONFIG_HOT_UPDATED_ITEM(resolve_pending_update_timeout, 10_s);
     CONFIG_DEPRECATED(apply_transmission_before_getting_semaphore,
                       resync_bandwidth_per_disk,
                       resync_bandwidth_burst_seconds,
@@ -235,6 +244,14 @@ class StorageOperator {
                                 std::span<const SourceChunk> sourceChunks = {},
                                 WriteAdmissionContext *writeAdmission = nullptr);
 
+  // Complete the update that left a pending version of this chunk, together with the rest of its batch. The
+  // versions are sent down the chain again and committed once the successor confirms the same content. On an
+  // error they stay pending. The caller must not hold any chunk lock.
+  CoTryTask<void> resolvePendingUpdate(ServiceRequestContext &requestCtx, TargetPtr target, const ChunkId &chunkId);
+
+  // The result of a client update that was completed by resolvePendingUpdate.
+  std::optional<IOResult> findResolvedUpdate(const MessageTag &tag, const UpdateReq &req, const Target &target);
+
   CoTask<IOResult> doUpdate(ServiceRequestContext &requestCtx,
                             UpdateIO &updateIO,
                             CommitContext &commitCtx,
@@ -300,6 +317,20 @@ class StorageOperator {
   const Config &config_;
   Components &components_;
   UpdateWorker updateWorker_;
+
+  // Retries of a resolved update must not be applied again on top of newer versions.
+  static constexpr size_t kMaxResolvedUpdates = 16384;
+  static constexpr size_t kResolvedUpdateShards = 64;
+  struct ResolvedUpdates : folly::EvictingCacheMap<std::string, std::map<ChunkId, IOResult>> {
+    ResolvedUpdates()
+        : EvictingCacheMap(kMaxResolvedUpdates / kResolvedUpdateShards) {}
+  };
+  Shards<ResolvedUpdates, kResolvedUpdateShards> resolvedUpdates_;
+  std::atomic<bool> hasResolvedUpdates_{};
+  const ClientId resolverClientId_ = ClientId::random();
+  std::atomic<uint64_t> resolverRequestId_{};
+  client::UpdateChannelAllocator resolverChannels_{client::UpdateChannelAllocator::kMaxNumChannels};
+
   analytics::StructuredTraceLog<StorageEventTrace> storageEventTrace_;
   std::unique_ptr<ConfigCallbackGuard> onConfigUpdated_;
   std::map<uint8_t, hf3fs::Semaphore> concurrentRdmaWriteSemaphore_;

@@ -107,6 +107,9 @@ monitor::OperationRecorder storageWritePrepareBufferRecorder{"storage.write_prep
 monitor::OperationRecorder storageWriteCheckBufferRecorder{"storage.write_check_buffer",
                                                            std::nullopt,
                                                            /*recordErrorCode=*/true};
+monitor::OperationRecorder storageResolvePendingRecorder{"storage.resolve_pending_update",
+                                                         std::nullopt,
+                                                         /*recordErrorCode=*/true};
 monitor::OperationRecorder storageDoPersistRecoder{"storage.do_persist", std::nullopt, /*recordErrorCode=*/true};
 monitor::OperationRecorder storageDoCommitRecoder{"storage.do_commit", std::nullopt, /*recordErrorCode=*/true};
 monitor::OperationRecorder storageDoQueryRecoder{"storage.do_query", std::nullopt, /*recordErrorCode=*/true};
@@ -1392,33 +1395,81 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
   StorageEventTrace *traceTail = nullptr;
 
   // 2. lock chunk.
-  auto lockRecordGuard = waitChunkLockRecorder.record();
-  auto chunkLocks = co_await target->storageTarget->lockChunks(chunkIds, fmt::to_string(req.tag));
+  std::pair<std::unique_ptr<folly::coro::Baton[]>, std::vector<CoLockManager<>::Guard>> chunkLocks;
   // Release the guards while the batons in chunkLocks.first are still alive.
   SCOPE_EXIT { recordUpdateCleanup(chunkLocks.second, chunkUnlockTag); };
-  lockRecordGuard.report(true);
 
-  // A client write may follow the current version while the same local head owns the locked chunks.
-  const auto requested = req.payload.key.vChainId;
-  auto targetResult =
-      clientDispatch ? getHeadForWrite(requested, target.get()) : components_.targetMap.getByChainId(requested);
-  if (UNLIKELY(!targetResult)) {
-    recordGuard.reportWithCode(targetResult.error().code());
-    co_return list_make_error(req.payload, makeError(std::move(targetResult.error())));
-  }
-  if ((*targetResult)->storageTarget != target->storageTarget) {
-    recordGuard.reportWithCode(StorageClientCode::kRoutingError);
-    co_return list_make_error(
-        req.payload,
-        makeError(StorageClientCode::kRoutingError, "local storage target changed while locking chunks"));
-  }
-  {
-    auto guard = storageUpdateCleanupRecorder.record(targetReplaceTag);
-    target = std::move(*targetResult);
-    guard.succ();
-  }
-  if (UNLIKELY(target->vChainId != requested)) {
-    LIST_FOREACH(payload, req.payload) { payload->key.vChainId = target->vChainId; }
+  // Preparing a new version replaces a pending one, which the successor may have committed. Settle that one first.
+  const bool resolvePending = req.options.fromClient && !req.options.isSyncing &&
+                              !BITFLAGS_CONTAIN(req.featureFlags, FeatureFlags::BYPASS_DISKIO);
+  // Every chunk can have a pending update of its own, and other writers can change them in between.
+  const size_t maxAttempts = 2 * chunkIds.size() + 2;
+  bool mayBeCommitted = false;
+  for (size_t attempt = 0;; ++attempt) {
+    auto lockRecordGuard = waitChunkLockRecorder.record();
+    chunkLocks = co_await target->storageTarget->lockChunks(chunkIds, fmt::to_string(req.tag));
+    lockRecordGuard.report(true);
+
+    // A client write may follow the current version while the same local head owns the locked chunks.
+    const auto requested = req.payload.key.vChainId;
+    auto targetResult =
+        clientDispatch ? getHeadForWrite(requested, target.get()) : components_.targetMap.getByChainId(requested);
+    if (UNLIKELY(!targetResult)) {
+      recordGuard.reportWithCode(targetResult.error().code());
+      co_return list_make_error(req.payload, makeError(std::move(targetResult.error())));
+    }
+    if ((*targetResult)->storageTarget != target->storageTarget) {
+      recordGuard.reportWithCode(StorageClientCode::kRoutingError);
+      co_return list_make_error(
+          req.payload,
+          makeError(StorageClientCode::kRoutingError, "local storage target changed while locking chunks"));
+    }
+    {
+      auto guard = storageUpdateCleanupRecorder.record(targetReplaceTag);
+      target = std::move(*targetResult);
+      guard.succ();
+    }
+    if (UNLIKELY(target->vChainId != requested)) {
+      LIST_FOREACH(payload, req.payload) { payload->key.vChainId = target->vChainId; }
+    }
+
+    if (resolvePending) {
+      if (auto result = findResolvedUpdate(requestCtx.tag, req, *target)) {
+        recordGuard.succ();
+        co_return std::move(*result);
+      }
+    }
+    const ChunkId *pending = nullptr;
+    for (const auto &[chunkId, _] : chunkIds) {
+      auto request = target->storageTarget->pendingRequest(chunkId);
+      if (LIKELY(!request.has_value())) {
+        continue;
+      }
+      // An earlier attempt may have reached the rest of the chain.
+      mayBeCommitted = true;
+      // A retry prepares the same version with the same content again.
+      if (request->clientId != requestCtx.tag.clientId || request->requestId != requestCtx.tag.requestId) {
+        pending = &chunkId;
+        break;
+      }
+    }
+    if (LIKELY(pending == nullptr) || !resolvePending) {
+      break;
+    }
+    mayBeCommitted = false;
+
+    // The batch of the pending update can include chunks that are not locked here.
+    recordUpdateCleanup(chunkLocks.second, chunkUnlockTag);
+    if (UNLIKELY(attempt >= maxAttempts)) {
+      recordGuard.reportWithCode(StorageClientCode::kResourceBusy);
+      co_return list_make_error(req.payload,
+                                makeError(StorageClientCode::kResourceBusy, "too many pending updates to resolve"));
+    }
+    auto resolveResult = co_await resolvePendingUpdate(requestCtx, target, *pending);
+    if (UNLIKELY(!resolveResult)) {
+      recordGuard.reportWithCode(resolveResult.error().code());
+      co_return list_make_error(req.payload, makeError(std::move(resolveResult.error())));
+    }
   }
 
   IOResult updateResultHead;
@@ -1634,6 +1685,22 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     checkGuard.succ();
   }
 
+  // Versions that may be committed later are kept, and the client must not take the last error as a definite rejection.
+  auto unknownOutcome = [&](const Status &error) {
+    recordGuard.reportWithCode(RPCCode::kTimeout);
+    return list_make_error(
+        req.payload,
+        makeError(RPCCode::kTimeout, fmt::format("outcome is unknown after an earlier attempt, last error {}", error)));
+  };
+
+  auto guardFailed = [&](const Status &error) {
+    if (mayBeCommitted && req.options.fromClient) {
+      return unknownOutcome(error);
+    }
+    recordGuard.reportWithCode(error.code());
+    return list_make_error(req.payload, makeError(error));
+  };
+
   // Validate every read guard while holding all locks, before starting any batch update.
   // A forwarding hop retains the shared locks but omits the already checked conditions.
   for (auto &ctx : opCtxs) {
@@ -1643,34 +1710,25 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     }
     auto metadata = target->storageTarget->queryChunk(payload.key.chunkId);
     if (!metadata) {
-      recordGuard.reportWithCode(metadata.error().code());
-      co_return list_make_error(req.payload, makeError(std::move(metadata.error())));
+      co_return guardFailed(metadata.error());
     }
     if (!payload.expectedTag.empty() && metadata->etag != payload.expectedTag) {
-      recordGuard.reportWithCode(StorageCode::kChunkETagMismatch);
-      co_return list_make_error(req.payload,
-                                makeError(StorageCode::kChunkETagMismatch, "read lock ETag does not match"));
+      co_return guardFailed(Status(StorageCode::kChunkETagMismatch, "read lock ETag does not match"));
     }
     if (!payload.inlinebuf.data.empty()) {
       if (metadata->inlineData.empty()) {
-        recordGuard.reportWithCode(StatusCode::kInvalidArg);
-        co_return list_make_error(
-            req.payload,
-            makeError(StatusCode::kInvalidArg,
-                      fmt::format("READ_LOCK inlinebuf comparison for chunk {} requires an inline chunk",
-                                  payload.key.chunkId)));
+        co_return guardFailed(Status(
+            StatusCode::kInvalidArg,
+            fmt::format("READ_LOCK inlinebuf comparison for chunk {} requires an inline chunk", payload.key.chunkId)));
       }
       const std::string_view expectedData = payload.inlinebuf;
       if (metadata->size != expectedData.size() || std::string_view(metadata->inlineData) != expectedData) {
-        recordGuard.reportWithCode(StorageCode::kChunkDataMismatch);
-        co_return list_make_error(
-            req.payload,
-            makeError(StorageCode::kChunkDataMismatch,
-                      fmt::format("READ_LOCK inlinebuf does not match the entire contents of chunk {} "
-                                  "(expected length {}, actual length {})",
-                                  payload.key.chunkId,
-                                  expectedData.size(),
-                                  metadata->size)));
+        co_return guardFailed(Status(StorageCode::kChunkDataMismatch,
+                                     fmt::format("READ_LOCK inlinebuf does not match the entire contents of chunk {} "
+                                                 "(expected length {}, actual length {})",
+                                                 payload.key.chunkId,
+                                                 expectedData.size(),
+                                                 metadata->size)));
       }
     }
   }
@@ -1858,6 +1916,10 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
   auto &updateResult = updateResultHead;
   if (UNLIKELY(batchHasError)) {
     auto aborted = abortByBatch(std::move(updateResult));
+    if (const auto *error = findBatchError(aborted);
+        mayBeCommitted && req.options.fromClient && ReliableForwarding::shouldDiscardWrites(error->code())) {
+      co_return unknownOutcome(*error);
+    }
     recordGuard.reportWithCode(findBatchError(aborted)->code());
     co_return aborted;
   }
@@ -1960,7 +2022,13 @@ CoTask<IOResult> StorageOperator::handleUpdate(ServiceRequestContext &requestCtx
     XLOGF(ERR, "forward failed, req {}, result {}", req, forwardResult);
     auto aborted = abortByBatch(std::move(forwardResult));
     const auto code = findBatchError(aborted)->code();
-    if (ReliableForwarding::shouldDiscardWrites(code)) {
+    const bool rejected = ReliableForwarding::shouldDiscardWrites(code);
+    // A predecessor retries after an unknown outcome and then finds the version pending. It keeps its own version from
+    // then on, so return the rejection itself to end its retries.
+    if (rejected && (mayBeCommitted ? req.options.fromClient : commitCtx.mayBeCommitted)) {
+      co_return unknownOutcome(*findBatchError(aborted));
+    }
+    if (rejected && !mayBeCommitted) {
       UpdateJob discard(requestCtx, commitCtx, req.options, target->storageTarget, UpdateJob::MetadataOp::Discard);
       co_await updateWorker_.enqueue(&discard);
       co_await discard.complete();
@@ -2152,6 +2220,188 @@ CoTask<IOResult> StorageOperator::doUpdate(ServiceRequestContext &requestCtx,
     guard.succ();
   }
   co_return std::move(job.result());
+}
+
+static std::string resolvedUpdateKey(const MessageTag &tag, ChainId chainId) {
+  return fmt::format("{}:{}:{}", tag.clientId, tag.requestId, chainId);
+}
+
+std::optional<IOResult> StorageOperator::findResolvedUpdate(const MessageTag &tag,
+                                                            const UpdateReq &req,
+                                                            const Target &target) {
+  // The caller holds the chunk locks, and results are published under them.
+  if (LIKELY(!hasResolvedUpdates_.load(std::memory_order_relaxed))) {
+    return std::nullopt;
+  }
+  const auto key = resolvedUpdateKey(tag, target.vChainId.chainId);
+  return resolvedUpdates_.withLock(
+      [&](ResolvedUpdates &updates) -> std::optional<IOResult> {
+        auto it = updates.find(key);
+        if (it == updates.end()) {
+          return std::nullopt;
+        }
+        IOResult head;
+        IOResult *tail = nullptr;
+        LIST_FOREACH(payload, req.payload) {
+          IOResult result{};
+          if (payload->isReadLock()) {
+            result.lengthInfo = 0;
+            result.commitChainVer = target.vChainId.chainVer;
+          } else if (auto chunk = it->second.find(payload->key.chunkId); chunk != it->second.end()) {
+            copyExceptNext(result, chunk->second);
+            if (!payload->isTruncate() && !payload->isExtend()) {
+              result.lengthInfo = payload->length;
+            }
+          } else {
+            return std::nullopt;
+          }
+          list_concat(head, tail, std::move(result));
+        }
+        return head;
+      },
+      key);
+}
+
+CoTryTask<void> StorageOperator::resolvePendingUpdate(ServiceRequestContext &requestCtx,
+                                                      TargetPtr target,
+                                                      const ChunkId &chunkId) {
+  auto recordGuard = storageResolvePendingRecorder.record();
+  auto fail = [&](Status status) {
+    XLOGF(ERR, "resolve pending update of chunk {} on {} failed: {}", chunkId, target->targetId, status);
+    recordGuard.reportWithCode(status.code());
+    return makeError(std::move(status));
+  };
+
+  const auto storageTarget = target->storageTarget;
+  const auto chunkIds = storageTarget->pendingBatch(chunkId);
+  if (chunkIds.empty()) {
+    recordGuard.succ();
+    co_return Void{};
+  }
+
+  // Declared before the reopened writes below, so that those are released first.
+  auto chunkLocks = co_await storageTarget->lockChunks(chunkIds, "resolve pending update");
+  if (UNLIKELY(requestCtx.callContext && requestCtx.callContext->isExpired())) {
+    // Leave it to a request that still has a client waiting, instead of queueing on a slow successor.
+    co_return fail(Status(RPCCode::kRequestExpired, "request expired before resolving a pending update"));
+  }
+  if (storageTarget->pendingBatch(chunkId) != chunkIds) {
+    // Changed by another update while waiting for the locks. The caller checks again.
+    recordGuard.succ();
+    co_return Void{};
+  }
+  auto current = components_.targetMap.getByChainId(target->vChainId, /* allowOutdatedChainVer = */ true);
+  if (UNLIKELY(!current)) {
+    co_return fail(std::move(current.error()));
+  }
+  target = std::move(*current);
+  if (UNLIKELY(target->storageTarget != storageTarget || !target->isHead)) {
+    co_return fail(Status(StorageClientCode::kRoutingError, "local target is no longer the head of this chain"));
+  }
+
+  const auto request = storageTarget->pendingRequest(chunkId);
+  UpdateReq req;
+  UpdateIO *payloadTail = nullptr;
+  CommitContext commitCtx;
+  CommitContext *commitTail = nullptr;
+  for (const auto &id : chunkIds) {
+    CommitContext commit;
+    if (auto result = storageTarget->reopenPending(id, commit.chunk); UNLIKELY(!result)) {
+      co_return fail(std::move(result.error()));
+    }
+    const auto *chunk = commit.chunk.writing_chunk();
+    const auto &meta = chunk->raw_meta();
+    UpdateIO payload;
+    payload.key = GlobalKey{target->vChainId, id};
+    payload.updateType = chunk->raw_is_remove() ? UpdateType::REMOVE : UpdateType::WRITE;
+    payload.updateVer = ChunkVer{meta.chunk_ver};
+    if (!chunk->raw_is_remove()) {
+      payload.checksum = ChecksumInfo{ChecksumType::CRC32C, ~meta.checksum};
+      payload.length = meta.len;
+      payload.chunkSize = std::max(512u * 1024, commit.chunk.chunk()->capacity());
+    }
+    commit.commitIO.key = payload.key;
+    commit.commitIO.commitVer = payload.updateVer;
+    commit.commitIO.isRemove = chunk->raw_is_remove();
+    commit.fullImage = !chunk->raw_is_remove();
+    list_concat(req.payload, payloadTail, std::move(payload));
+    list_concat(commitCtx, commitTail, std::move(commit));
+  }
+
+  UpdateChannel channel;
+  if (UNLIKELY(!resolverChannels_.allocate(channel))) {
+    co_return fail(Status(StorageClientCode::kResourceBusy, "no channel to resolve a pending update"));
+  }
+  auto channelGuard = folly::makeGuard([&] { resolverChannels_.release(channel); });
+  req.tag = MessageTag{resolverClientId_, RequestId{++resolverRequestId_}, channel};
+  req.userInfo = requestCtx.userInfo;
+  // An attempt that is still queued on the successor after timing out here must not run once newer updates have
+  // changed the chunks. For a removed chunk, the version check alone would not reject it.
+  BITFLAGS_SET(req.featureFlags, FeatureFlags::CHECK_RDMA_BUFFER);
+
+  XLOGF(WARNING, "resolve pending update of {} chunks on {}, req {}", chunkIds.size(), target->targetId, req);
+  auto forwardResult =
+      co_await components_.reliableForwarding.forwardWithRetry(requestCtx,
+                                                               req,
+                                                               target,
+                                                               commitCtx,
+                                                               /* allowOutdatedChainVer = */ true,
+                                                               config_.resolve_pending_update_timeout());
+  if (const auto *error = findBatchError(forwardResult);
+      error != nullptr && error->code() != StorageCode::kNoSuccessorTarget) {
+    // Keep the versions whatever the reason is: a replica further down may have committed them.
+    co_return fail(*error);
+  }
+  LIST_FOREACH_ZIP_3(result, forwardResult, payload, req.payload, commit, commitCtx) {
+    if (!result->lengthInfo) {
+      continue;  // no successor
+    }
+    if (UNLIKELY(commit->commitIO.commitVer != payload->updateVer)) {
+      co_return fail(Status(StorageCode::kChunkVersionMismatch,
+                            fmt::format("successor has version {} of chunk {}, pending {}",
+                                        commit->commitIO.commitVer,
+                                        payload->key.chunkId,
+                                        payload->updateVer)));
+    }
+    if (UNLIKELY(!payload->isRemove() && result->checksum != payload->checksum)) {
+      co_return fail(Status(StorageClientCode::kChecksumMismatch,
+                            fmt::format("successor has checksum {} of chunk {}, pending {}. The replicas differ and "
+                                        "have to be resynced",
+                                        result->checksum,
+                                        payload->key.chunkId,
+                                        payload->checksum)));
+    }
+  }
+
+  auto commitResult = co_await doCommit(requestCtx, commitCtx, req.options, req.featureFlags, storageTarget);
+  if (const auto *error = findBatchError(commitResult); UNLIKELY(error != nullptr)) {
+    co_return fail(*error);
+  }
+
+  std::map<ChunkId, IOResult> results;
+  LIST_FOREACH_ZIP(commit, commitResult, payload, req.payload) {
+    auto &result = results[payload->key.chunkId];
+    copyExceptNext(result, *commit);
+    result.lengthInfo = payload->length;
+    result.checksum = payload->checksum;
+    components_.hotChunkCache.invalidate(HotChunkCache::makeKey(payload->key.vChainId.chainId, payload->key.chunkId));
+  }
+  if (request && request->requestId != RequestId{0}) {
+    // Publish the result before the locks are released, so that a waiting retry finds it.
+    const auto key = resolvedUpdateKey(*request, target->vChainId.chainId);
+    resolvedUpdates_.withLock(
+        [&](ResolvedUpdates &updates) {
+          if (auto it = updates.find(key); it != updates.end()) {
+            // The chunks of a range operation can be resolved separately.
+            results.merge(it->second);
+          }
+          updates.set(key, std::move(results));
+        },
+        key);
+    hasResolvedUpdates_.store(true, std::memory_order_relaxed);
+  }
+  recordGuard.succ();
+  co_return Void{};
 }
 
 CoTask<IOResult> StorageOperator::doPersist(ServiceRequestContext &requestCtx,

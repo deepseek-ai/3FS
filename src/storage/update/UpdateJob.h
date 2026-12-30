@@ -30,6 +30,11 @@ struct CommitContext {
   net::RDMARemoteBuf remoteBuf{};
   // Read locks retain their result position without owning a chunk to persist or commit.
   bool isReadLock = false;
+  // Forward the whole prepared chunk instead of the payload of the original request.
+  bool fullImage = false;
+  // Set on the head of the list once a replica down the chain may have committed the update, whatever the final
+  // error is. The prepared versions must then not be discarded.
+  bool mayBeCommitted = false;
   std::shared_ptr<CommitContext> next;
 };
 
