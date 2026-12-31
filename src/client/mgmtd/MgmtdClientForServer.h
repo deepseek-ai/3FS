@@ -11,6 +11,7 @@ class MgmtdClientForServer : public CommonMgmtdClient<IMgmtdClientForServer> {
       set_enable_auto_refresh(true);
       set_enable_auto_heartbeat(true);
       set_enable_auto_extend_client_session(false);
+      set_longest_heartbeat_free_interval(30_s);
     }
   };
 

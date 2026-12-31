@@ -59,7 +59,7 @@ class MgmtdClient {
     CONFIG_HOT_UPDATED_ITEM(auto_refresh_backoff_max_interval, 0_s);
     CONFIG_HOT_UPDATED_ITEM(enable_auto_heartbeat, true);
     CONFIG_HOT_UPDATED_ITEM(auto_heartbeat_interval, 10_s);
-    CONFIG_HOT_UPDATED_ITEM(longest_heartbeat_free_interval, 0_s);  // disabled in default.
+    CONFIG_HOT_UPDATED_ITEM(longest_heartbeat_free_interval, 0_s);  // enabled for servers, see MgmtdClientForServer.
     CONFIG_HOT_UPDATED_ITEM(enable_auto_extend_client_session, true);
     CONFIG_HOT_UPDATED_ITEM(auto_extend_client_session_interval, 10_s);
     CONFIG_HOT_UPDATED_ITEM(interval_jitter_ratio, 0.0);
