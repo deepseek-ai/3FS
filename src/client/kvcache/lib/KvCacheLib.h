@@ -111,7 +111,7 @@ struct ReadRequest {
   /// Data length in bytes. The RDMA implementation ignores it (the actual length comes from the
   /// blob's MetaChunk); the in-memory implementation uses it as the copy upper bound, so callers
   /// should still set it to the number of bytes they expect to read.
-  /// For EC blobs with RS(k,m), buf size must be at least dataLength * (k+m) / k
+  /// For EC blobs with RS(k,m), buf size must be at least ceil(dataLength / k) * (k + m)
   /// to hold both data and parity fragments.
   uint64_t dataLength = 0;
 };
@@ -130,7 +130,7 @@ struct WriteRequest {
   /// NUMA validation, and a batch consisting only of such requests runs on a round-robin executor.
   std::shared_ptr<IoBufHandle> buf;
   /// Actual data length in bytes. 0 writes a zero-length blob (metadata only, no data chunk).
-  /// For EC blobs with RS(k,m), buf size must be at least dataLength * (k+m) / k
+  /// For EC blobs with RS(k,m), buf size must be at least ceil(dataLength / k) * (k + m)
   /// to hold both data and parity fragments.
   uint64_t dataLength = 0;
   std::optional<BlobKey> parentKey;

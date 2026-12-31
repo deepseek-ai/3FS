@@ -738,7 +738,7 @@ TEST_F(KvCacheClientTest, OverwriteCRWithEC) {
 
   // Now overwrite with a large blob (EC)
   std::vector<uint8_t> largeData;
-  generateRandomData(largeData, randomECSize());
+  generateRandomData(largeData, 64 * 1024 + 1);  // Requires padding for both k=2 and k=3.
 
   auto k = ecData_;
   auto m = ecParity_;
@@ -750,11 +750,32 @@ TEST_F(KvCacheClientTest, OverwriteCRWithEC) {
 
   KvBlobUpdate update2(KvBlobKey("test-overwrite", "test-overwrite", 0), largeBuf, largeData.size());
 
+  // A buffer one byte short of the padded EC layout must leave the CR blob intact.
+  KvBlobUpdate tooSmall(update2.key, largeBuf.first(totalBufSize - 1), largeData.size());
+  auto rejected = folly::coro::blockingWait(owClient->write(kTestTable, {&tooSmall, 1}));
+  ASSERT_EQ(rejected.size(), 1u);
+  ASSERT_ERROR(rejected[0], StorageClientCode::kInvalidArg);
+
+  auto state = folly::coro::blockingWait(owClient->inspect(kTestTable, update2.key));
+  ASSERT_OK(state);
+  ASSERT_FALSE(state->gcInfo.has_value());
+
+  std::vector<uint8_t> readBufData(totalBufSize, 0);
+  auto readBuf = net::RDMABuf::createFromUserBuffer(readBufData.data(), readBufData.size());
+  KvBlobReadReq readReq(update2.key, readBuf);
+  auto original = folly::coro::blockingWait(owClient->read(kTestTable, {&readReq, 1}, false));
+  ASSERT_EQ(original.size(), 1u);
+  ASSERT_OK(original[0]);
+  ASSERT_TRUE(original[0]->has_value());
+  ASSERT_EQ((*original[0])->dataLength, smallData.size());
+  ASSERT_EQ(memcmp(readBufData.data(), smallData.data(), smallData.size()), 0);
+
+  // The exact-size buffer must still succeed immediately.
   auto wr2 = folly::coro::blockingWait(owClient->write(kTestTable, {&update2, 1}));
   ASSERT_EQ(wr2.size(), 1u);
   ASSERT_OK(wr2[0]);
 
-  // Second write should report overwrite of the CR blob
+  // The successful overwrite should report the original CR blob.
   auto &wr2Rsp = *wr2[0];
   ASSERT_EQ(wr2Rsp.meta.storageType, StorageType::EC);
   ASSERT_EQ(wr2Rsp.meta.length, largeData.size());
@@ -764,14 +785,10 @@ TEST_F(KvCacheClientTest, OverwriteCRWithEC) {
   ASSERT_EQ(wr2Rsp.overwrittenMeta->etag, wr1Rsp.meta.etag);
 
   // Read back and verify
-  std::vector<uint8_t> readBufData(totalBufSize, 0);
-  auto readBuf = net::RDMABuf::createFromUserBuffer(readBufData.data(), readBufData.size());
-
-  KvBlobReadReq readReq(KvBlobKey("test-overwrite", "test-overwrite", 0), readBuf);
-
   auto readResults = folly::coro::blockingWait(owClient->read(kTestTable, {&readReq, 1}, false));
   ASSERT_EQ(readResults.size(), 1u);
   ASSERT_OK(readResults[0]);
+  ASSERT_TRUE(readResults[0]->has_value());
 
   auto &rsp = **readResults[0];
   ASSERT_EQ(rsp.dataLength, largeData.size());

@@ -297,7 +297,7 @@ host process; the SDK does not install crash handlers.
 - **Table**: `open_table(name)` returns a lightweight `KvCacheLibTable` (the client + the name), so a client serves any number of tables. Opening fails fast if the table is not in the current table configs; each IO call still resolves the table, so handles follow hot updates.
 - **UserInfo**: uses default `flat::UserInfo{}` at construction time; not exposed in public API.
 - **IoBufHandle**: forward-declared (opaque) in `KvCacheLib.h`, defined in the in-tree `IoBufHandle.h` (wraps `net::RDMABuf`). Register large buffers at startup with `register_io_buf()`, slice zero-cost sub-regions for IO with `sub_slice()`.
-- **EC buffer sizing**: `dataLength` is actual data size; `buf.size()` must be >= `dataLength * (k+m) / k` to hold parity.
+- **EC buffer sizing**: For RS(k,m), allocate at least `ceil(dataLength / k) * (k + m)` bytes. For example, a 65,537-byte payload with RS(2,1) needs three 32,769-byte fragments, or 98,307 bytes in total.
 - **Zero-length blobs**: `dataLength = 0` writes a metadata-only blob (MetaChunk only, no data chunk).
   `WriteRequest.buf` / `ReadRequest.buf` may be `nullptr`; a read returns `ReadResponse.dataLength == 0`.
   Note `ReadRequest.dataLength` is ignored by the RDMA implementation (the length comes from the
