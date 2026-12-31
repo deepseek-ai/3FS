@@ -215,7 +215,11 @@ Result<Void> applyEnvConfigOverrides(config::IConfig &cfg, bool isHotUpdate) {
 }
 
 std::unique_ptr<ConfigCallbackGuard> makeLogConfigUpdateCallback(logging::LogConfig &cfg, String serverName) {
-  return cfg.addCallbackGuard([&cfg, serverName = std::move(serverName)] { initLogging(cfg, serverName); });
+  return cfg.addCallbackGuard([&cfg, serverName = std::move(serverName)] {
+    if (!logging::init(logging::generateLogConfig(cfg, serverName))) {
+      XLOGF(ERR, "Failed to reload logging configuration for {}", serverName);
+    }
+  });
 }
 
 std::unique_ptr<ConfigCallbackGuard> makeMemConfigUpdateCallback(memory::MemoryAllocatorConfig &cfg, String hostname) {

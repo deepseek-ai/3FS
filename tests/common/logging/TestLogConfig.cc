@@ -1,14 +1,72 @@
+#include <cstdlib>
+#include <folly/FileUtil.h>
+#include <folly/experimental/TestUtil.h>
 #include <folly/json.h>
 #include <folly/logging/LogConfig.h>
 #include <folly/logging/LogConfigParser.h>
 #include <folly/logging/LogLevel.h>
+#include <folly/logging/xlog.h>
 #include <gtest/gtest.h>
 
+#include "common/app/Utils.h"
 #include "common/logging/LogConfig.h"
 
 namespace hf3fs::test {
 namespace {
 using namespace ::hf3fs::logging;
+
+LogConfig fileLogConfig(const String &path) {
+  auto handler = LogConfig::makeErrHandlerConfig();
+  handler.set_file_path(path);
+  auto root = LogConfig::makeRootCategoryConfig();
+  root.set_handlers({"err"});
+  LogConfig config;
+  config.set_categories({root});
+  config.set_handlers({handler});
+  return config;
+}
+
+void checkLogReload() {
+  folly::test::TemporaryDirectory dir;
+  auto first = dir.path() / "first.log";
+  auto second = dir.path() / "second.log";
+  auto config = fileLogConfig(first.string());
+  app_detail::initLogging(config, "test");
+  auto guard = app_detail::makeLogConfigUpdateCallback(config, "test");
+
+  // The config update itself succeeds. Only opening the new handler fails.
+  ASSERT_TRUE(config.update(fileLogConfig((dir.path() / "missing/err.log").string()).toToml()).hasValue());
+  XLOG(ERR, "after rejected reload");
+  String contents;
+  ASSERT_TRUE(folly::readFile(first.c_str(), contents));
+  EXPECT_NE(contents.find("after rejected reload"), String::npos);
+
+  ASSERT_TRUE(config.update(fileLogConfig(second.string()).toToml()).hasValue());
+  XLOG(ERR, "after valid reload");
+  ASSERT_TRUE(folly::readFile(second.c_str(), contents));
+  EXPECT_NE(contents.find("after valid reload"), String::npos);
+  ASSERT_TRUE(folly::readFile(first.c_str(), contents));
+  EXPECT_EQ(contents.find("after valid reload"), String::npos);
+}
+
+TEST(LogConfigDeathTest, FailedReloadKeepsLoggingAndAllowsRecovery) {
+  // Isolate changes to the process-wide logger.
+  ::testing::FLAGS_gtest_death_test_style = "threadsafe";
+  ASSERT_EXIT(
+      {
+        checkLogReload();
+        std::exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+      },
+      ::testing::ExitedWithCode(EXIT_SUCCESS),
+      "");
+}
+
+TEST(LogConfigDeathTest, InvalidStartupStillExits) {
+  ::testing::FLAGS_gtest_death_test_style = "threadsafe";
+  ASSERT_EXIT(app_detail::initLogging(fileLogConfig("/dev/null/err.log"), "test"),
+              ::testing::ExitedWithCode(EXIT_FAILURE),
+              "error parsing logging configuration");
+}
 
 void checkConfig(std::string config, std::string expected) {
   auto realObj = folly::parseJson(config);
