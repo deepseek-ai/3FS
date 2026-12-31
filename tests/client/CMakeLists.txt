@@ -54,6 +54,9 @@ target_sources(test_client PRIVATE
 # Exercise stat output/routing separation through the dispatcher.
 target_sources(test_client PRIVATE ${PROJECT_SOURCE_DIR}/src/client/cli/admin/Stat.cc)
 
+# Exercise per-inode force-sync output through the dispatcher.
+target_sources(test_client PRIVATE ${PROJECT_SOURCE_DIR}/src/client/cli/admin/Sync.cc)
+
 # File-session padding command with an in-memory KV engine.
 target_sources(test_client PRIVATE ${PROJECT_SOURCE_DIR}/src/client/cli/admin/SessionPad.cc)
 
