@@ -42,7 +42,7 @@ CoTryTask<Dispatcher::OutputTable> handleFillZero(IEnv &ienv,
   }
 
   // 2. stat file.
-  auto openResult = co_await FileWrapper::openOrCreateFile(env, src, true);
+  auto openResult = co_await FileWrapper::openOrCreateFile(env, src);
   CO_RETURN_AND_LOG_ON_ERROR(openResult);
   auto &file = *openResult;
 
@@ -109,6 +109,10 @@ CoTryTask<Dispatcher::OutputTable> handleFillZero(IEnv &ienv,
     if (!writeIOs.empty() && !dryRun) {
       auto writeResult = co_await storageClient->batchWrite(writeIOs, env.userInfo, writeOptions);
       CO_RETURN_AND_LOG_ON_ERROR(writeResult);
+      // batchWrite() succeeds even if writes fail; each write has its own result.
+      for (auto &writeIO : writeIOs) {
+        CO_RETURN_AND_LOG_ON_ERROR(writeIO.result.lengthInfo);
+      }
     }
   }
   co_return table;
