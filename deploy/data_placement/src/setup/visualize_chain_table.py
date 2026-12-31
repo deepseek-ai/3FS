@@ -51,8 +51,15 @@ def parse_node_spec(spec: str) -> List[int]:
   """'10081-10480,15001-15080' -> sorted node ids."""
   node_ids = []
   for item in spec.split(","):
-    lo, _, hi = item.strip().partition("-")
-    node_ids.extend(range(int(lo), int(hi or lo) + 1))
+    lo, separator, hi = item.strip().partition("-")
+    try:
+      first = int(lo)
+      last = int(hi) if separator else first
+    except ValueError:
+      raise ValueError(f"invalid node range {item!r}") from None
+    if not 0 <= first <= last < 1_000_000:
+      raise ValueError(f"invalid node range {item!r}: expected 0 <= first <= last < 1000000")
+    node_ids.extend(range(first, last + 1))
   return sorted(resolve_node_id_list(-1, -1, node_ids))
 
 
@@ -277,7 +284,10 @@ def main():
   if args.batch:
     assert args.node_id_begin < 0 and args.node_id_end < 0 and not args.node_id_list, \
       "--batch replaces --node_id_begin/--node_id_end/--node_id_list"
-    batches = [parse_batch(spec, table_types) for spec in args.batch]
+    try:
+      batches = [parse_batch(spec, table_types) for spec in args.batch]
+    except ValueError as error:
+      parser.error(f"--batch: {error}")
   else:
     prefixes = {}
     for t in table_types:
