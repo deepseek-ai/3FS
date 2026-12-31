@@ -505,6 +505,7 @@ TEST_F(TestMetaClient, testOpen) {
       CO_AWAIT_ASSERT_ERROR(MetaCode::kNoPermission,
                             metaClient_->open(uc, InodeId::root(), "u/a/b", SessionId::random(), O_RDONLY));
       CO_AWAIT_ASSERT_OK(metaClient_->open(rootUser, InodeId::root(), "u/a/b", std::nullopt, O_RDWR));
+      CO_AWAIT_ASSERT_OK(metaClient_->open(rootUser, InodeId::root(), "u/a/b", std::nullopt, O_RDWR | O_DIRECT));
     }
     {
       auto r = co_await metaClient_->open(ua, InodeId::root(), "u/a", std::nullopt, 0);

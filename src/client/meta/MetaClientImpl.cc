@@ -126,25 +126,6 @@ monitor::ValueRecorder atimeDedupSize("meta_client.atime_dedup_size");
 FileOperation::Recorder recorder("meta_client");
 monitor::OperationRecorder lazyEofResolve("meta_client.lazy_eof.resolve", std::nullopt, true);
 
-unsigned int oflags_to_x86(unsigned int flags) {
-#if defined(__arm__) || defined(__aarch64__)
-  unsigned int x86_flags = flags & ~(O_DIRECTORY | O_NOFOLLOW | O_DIRECT | O_LARGEFILE);
-
-  if (flags & 0040000) x86_flags |= 0200000;  // O_DIRECTORY
-  if (flags & 0100000) x86_flags |= 0400000;  // O_NOFOLLOW
-  if (flags & 0200000) x86_flags |= 0040000;  // O_DIRECT
-  // if (flags & 0400000) x86_flags |= 0100000;  // O_LARGEFILE
-
-  return x86_flags;
-#else
-  static_assert(O_DIRECTORY == 0200000);
-  static_assert(O_NOFOLLOW == 0400000);
-  static_assert(O_DIRECT == 0040000);
-  // static_assert(O_LARGEFILE == 0100000);
-  return flags;
-#endif
-}
-
 }  // namespace
 
 Result<std::shared_ptr<MetaClientImpl>> MetaClientImpl::create(ClientId clientId,
@@ -533,12 +514,6 @@ auto MetaClientImpl::retryImpl(Func &func,
     co_await folly::coro::sleep(waitTime);
     co_return Void{};
   };
-
-  if constexpr (requires { req.flags; }) {
-    if constexpr (std::is_same_v<decltype(req.flags), OpenFlags>) {
-      req.flags = oflags_to_x86(req.flags);
-    }
-  }
 
   while (true) {
     CO_RETURN_ON_ERROR(co_await getServer());

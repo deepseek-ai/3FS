@@ -395,6 +395,22 @@ struct std::hash<hf3fs::meta::InodeId> {
   size_t operator()(const hf3fs::meta::InodeId &id) const { return robin_hood::hash_int(id.u64()); }
 };
 
+// Requests carry the x86 values of the open flags. On ARM, the values of O_DIRECTORY and O_DIRECT are swapped, and so
+// are those of O_NOFOLLOW and O_LARGEFILE.
+template <>
+struct hf3fs::serde::SerdeMethod<hf3fs::meta::OpenFlags> {
+  static constexpr int32_t swapArmFlags(int32_t flags) {
+#if defined(__arm__) || defined(__aarch64__)
+    return (flags & ~0740000) | (flags & 0140000) << 2 | (flags & 0600000) >> 2;
+#else
+    static_assert(O_DIRECTORY == 0200000 && O_DIRECT == 0040000 && O_NOFOLLOW == 0400000);
+    return flags;
+#endif
+  }
+  static constexpr auto serdeTo(const hf3fs::meta::OpenFlags &flags) { return swapArmFlags(flags.toUnderType()); }
+  static Result<hf3fs::meta::OpenFlags> serdeFrom(int32_t flags) { return hf3fs::meta::OpenFlags(swapArmFlags(flags)); }
+};
+
 template <>
 struct hf3fs::serde::SerdeMethod<hf3fs::meta::InodeId> {
   static constexpr auto serdeTo(const hf3fs::meta::InodeId &id) { return id.u64(); }
