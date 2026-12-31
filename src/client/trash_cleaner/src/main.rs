@@ -67,8 +67,19 @@ struct Trash {
     dir_stat: nix::sys::stat::FileStat,
 }
 
+/// Whether `stat` is still owned by the user and group that own the trash directory.
+/// The primary group ID of a user does not have to equal the user ID.
+fn is_owned_by(stat: &nix::sys::stat::FileStat, user: libc::uid_t, group: libc::gid_t) -> bool {
+    stat.st_uid == user && stat.st_gid == group
+}
+
 impl Trash {
-    pub fn open<P: AsRef<Path>>(user: libc::uid_t, user_name: &str, path: P) -> nix::Result<Trash> {
+    pub fn open<P: AsRef<Path>>(
+        user: libc::uid_t,
+        group: libc::gid_t,
+        user_name: &str,
+        path: P,
+    ) -> nix::Result<Trash> {
         const ROOT: Uid = Uid::from_raw(0);
         assert_ne!(geteuid(), ROOT);
         assert_eq!(geteuid(), Uid::from_raw(user));
@@ -90,13 +101,14 @@ impl Trash {
 
         // try stat trash directory and check user
         let trash_stat = nix::sys::stat::fstat(&trash_dir)?;
-        if trash_stat.st_uid != user || trash_stat.st_gid != user {
+        if !is_owned_by(&trash_stat, user, group) {
             error!(
-                "trash directory {:?}, owner {}:{} != {}, {}",
+                "trash directory {:?}, owner {}:{} != {}:{}, {}",
                 path.as_ref(),
                 trash_stat.st_uid,
                 trash_stat.st_gid,
                 user,
+                group,
                 user_name
             );
             return Err(nix::Error::from(nix::Error::EACCES));
@@ -456,7 +468,12 @@ fn scan_trash<P: AsRef<Path>>(trash_root: &P) -> nix::Result<()> {
         );
 
         // open trash
-        let trash = match Trash::open(entry_stat.st_uid, entry_name, trash_root.join(entry_name)) {
+        let trash = match Trash::open(
+            entry_stat.st_uid,
+            entry_stat.st_gid,
+            entry_name,
+            trash_root.join(entry_name),
+        ) {
             Ok(trash) => trash,
             Err(errno) => {
                 error!(
@@ -515,6 +532,21 @@ mod tests {
 
         assert_eq!(geteuid(), orig_uid);
         assert_eq!(getegid(), orig_gid);
+    }
+
+    #[test]
+    fn test_is_owned_by() {
+        let tmp_dir = TempDir::new().unwrap();
+        let mut stat = nix::sys::stat::stat(tmp_dir.path()).unwrap();
+
+        // The primary group ID often differs from the user ID.
+        (stat.st_uid, stat.st_gid) = (1000, 100);
+        assert!(is_owned_by(&stat, 1000, 100));
+        assert!(!is_owned_by(&stat, 1000, 1000));
+        assert!(!is_owned_by(&stat, 100, 100));
+
+        (stat.st_uid, stat.st_gid) = (1000, 1000);
+        assert!(is_owned_by(&stat, 1000, 1000));
     }
 
     #[test]
