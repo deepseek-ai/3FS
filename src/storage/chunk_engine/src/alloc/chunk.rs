@@ -302,7 +302,8 @@ impl Chunk {
             is_syncing || is_put || (offset == 0 && data.len() >= self.meta.len as usize);
         Self::BUFFER.with(|v| {
             let mut vec = v.borrow_mut();
-            if !skip_read {
+            // Only a full rewrite at offset zero can reuse the chunk checksum below.
+            if !skip_read || offset != 0 {
                 let crc32c = crc_fast::crc32_iscsi(data);
                 if checksum != crc32c {
                     req.out_checksum_mismatch_source =
@@ -314,7 +315,9 @@ impl Chunk {
                         crc32c, checksum
                     )));
                 }
+            }
 
+            if !skip_read {
                 // aligned read.
                 let len = self.meta.len.next_multiple_of(ALIGN_SIZE.into());
                 let begin = std::time::Instant::now();

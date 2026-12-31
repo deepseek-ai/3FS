@@ -4685,6 +4685,25 @@ mod tests {
         assert_eq!(incoming_req.pread_times, 0);
         assert_eq!(incoming_req.pwrite_times, 0);
 
+        // A nonzero-offset PUT skips the old read but must still verify the payload.
+        let mut put_req = UpdateReq {
+            is_put: true,
+            length: patch.len() as _,
+            offset: 1,
+            data: patch.as_ptr() as _,
+            checksum: patch_checksum ^ 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            engine.update_chunk(chunk_id, &mut put_req),
+            Err(Error::ChecksumMismatch(_))
+        ));
+        assert_eq!(
+            put_req.out_checksum_mismatch_source,
+            ChecksumMismatchSource::IncomingWrite as u8
+        );
+        assert_eq!(put_req.pwrite_times, 0);
+
         // Corrupt the old chunk on disk, then submit a valid partial payload.
         // copy_on_write must attribute the mismatch to the stored data read.
         let corrupt = b"corrupted!!";
