@@ -2828,6 +2828,10 @@ TEST_F(TestMetaClient, RejectedTruncateReportsDataUnchanged) {
     CO_ASSERT_FALSE(changed);
 
     changed = true;
+    CO_ASSERT_ERROR(co_await metaClient_->truncate(rootUser, created->id, 0, &changed), MetaCode::kNoPermission);
+    CO_ASSERT_FALSE(changed);
+
+    changed = true;
     CO_ASSERT_ERROR(co_await metaClient_->truncate(rootUser, InodeId::root(), 0, &changed), MetaCode::kNotFile);
     CO_ASSERT_FALSE(changed);
   }());
