@@ -162,7 +162,7 @@ std::vector<Result<ReadResponse>> KvCacheLibInMemoryClient::read(const std::stri
             if (len > 0) {
               std::memcpy(dst, src, len);
             }
-            resp->meta = blob->meta.copyWithoutAttrs();
+            resp->meta = blob->meta;
             resp->dataLength = blob->data.size();
           }).semi());
     }
