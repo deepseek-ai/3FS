@@ -169,10 +169,8 @@ bool allocateChannelsForOps(UpdateChannelAllocator &chanAllocator, const std::ve
     op->allocateChannel(chanBatch, reallocate);
   }
 
+  // On failure, retried ops keep their channels: the storage service needs them to recognize the retry.
   if (!chanBatch.commit()) {
-    for (auto &op : ops) {
-      op->releaseChannel(chanBatch);
-    }
     return false;
   }
 
