@@ -1,3 +1,9 @@
+#include <folly/ScopeGuard.h>
+#include <folly/logging/LogHandler.h>
+#include <folly/logging/LogHandlerConfig.h>
+#include <folly/logging/LogMessage.h>
+#include <folly/logging/LoggerDB.h>
+#include <mutex>
 #include <thread>
 
 #include "chunk_engine/src/cxx.rs.h"
@@ -20,6 +26,32 @@ class ManualVerifyWorker : public VerifyWorker {
  public:
   using VerifyWorker::handleJob;
   using VerifyWorker::VerifyWorker;
+};
+
+class CriticalLogs : public folly::LogHandler {
+ public:
+  void handleMessage(const folly::LogMessage &message, const folly::LogCategory *) override {
+    if (message.getLevel() >= folly::LogLevel::CRITICAL) {
+      auto lock = std::unique_lock(mutex_);
+      messages_.push_back(message.getMessage());
+    }
+  }
+  void flush() override {}
+  folly::LogHandlerConfig getConfig() const override { return folly::LogHandlerConfig{"critical_logs"}; }
+
+  // Return the messages that contain the text.
+  std::vector<std::string> find(std::string_view text) {
+    auto lock = std::unique_lock(mutex_);
+    std::vector<std::string> found;
+    for (auto &message : messages_) {
+      if (message.find(text) != std::string::npos) found.push_back(message);
+    }
+    return found;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::string> messages_;
 };
 
 class TestVerifyWorker : public UnitTestFabric, public ::testing::Test {
@@ -147,6 +179,51 @@ TEST_F(TestVerifyWorker, OfflineDetectedCorruptionWithStoragePeerAuthentication)
   EXPECT_EQ((*offlineTarget)->localState, flat::LocalTargetState::OFFLINE);
   EXPECT_TRUE((*offlineTarget)->offlineUponUserRequest);
   EXPECT_FALSE((*offlineTarget)->diskError);
+}
+
+TEST_F(TestVerifyWorker, ReportAllReplicasCorruptedPerChunk) {
+  for (auto &server : storageServers_) {
+    ASSERT_OK(StorageServerHelper::components(*server).verifyWorker.stopAndJoin());
+  }
+  auto targetResult =
+      TargetMapHelper::targetMap(*storageServers_.front()).getByChainId(VersionedChainId{firstChainId_}, true);
+  ASSERT_OK(targetResult);
+
+  auto logs = std::make_shared<CriticalLogs>();
+  auto *category = folly::LoggerDB::get().getCategory("src.storage.sync.VerifyWorker.cc");
+  category->addHandler(logs);
+  auto removeHandler = folly::makeGuard([&] { category->clearHandlers(); });
+
+  auto config = serverConfigs_.front().verify_worker();
+  config.set_enable_fatal_log(false);
+  config.set_offline_corrupted_target(true);
+  ManualVerifyWorker worker(config, StorageServerHelper::components(*storageServers_.front()));
+  auto verify = [&](std::vector<std::pair<ChunkId, size_t>> checksumMismatched) {
+    VerifyWorker::Job job;
+    job.type = VerifyWorker::JobType::Verify;
+    job.vChainId = (*targetResult)->vChainId;
+    job.checksumMismatched = std::move(checksumMismatched);
+    return folly::coro::blockingWait(worker.handleJob(job).scheduleOn(&requestExe_));
+  };
+
+  // Every replica has a corrupted chunk, but every chunk has two good replicas.
+  const ChunkId first(1, 1), second(1, 2), third(1, 3);
+  ASSERT_OK(verify({{first, 0}, {second, 1}, {third, 2}}));
+  EXPECT_EQ(logs->find("not offlining any target").size(), 1);
+  EXPECT_TRUE(logs->find("all available replicas are corrupted!").empty());
+
+  // DFATAL aborts in debug builds.
+  if constexpr (!folly::kIsDebug) {
+    ASSERT_OK(verify({{first, 0}, {second, 0}, {second, 1}, {second, 2}}));
+    auto messages = logs->find("all available replicas are corrupted!");
+    ASSERT_EQ(messages.size(), 1);
+    EXPECT_NE(messages.front().find(fmt::format("chunk id {}", second)), std::string::npos) << messages.front();
+  }
+  ASSERT_OK(worker.stopAndJoin());
+
+  for (auto &server : storageServers_) {
+    EXPECT_TRUE(TargetMapHelper::checkLocalTargetState(*server, flat::LocalTargetState::UPTODATE));
+  }
 }
 
 }  // namespace

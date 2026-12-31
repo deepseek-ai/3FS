@@ -263,12 +263,17 @@ CoTryTask<Void> VerifyWorker::handleJob(Job &job) {
       XLOGF(CRITICAL, "{} {} chunks checksum mismatched!", job, job.checksumMismatched.size());
     }
     std::set<size_t> corruptedTargetIndexes;
+    std::map<ChunkId, size_t> corruptedReplicaCounts;
     for (auto &[chunkId, idx] : job.checksumMismatched) {
       XLOGF(ERR, "{} chunk id {} idx {}", job, chunkId, idx);
       corruptedTargetIndexes.insert(idx);
+      if (++corruptedReplicaCounts[chunkId] == job.addresses.size()) {
+        XLOGF(DFATAL, "{} all available replicas are corrupted! chunk id {}", job, chunkId);
+      }
     }
-    if (corruptedTargetIndexes.size() == job.addresses.size()) {
-      XLOGF(DFATAL, "{} all available replicas are corrupted!", job);
+    if (config_.offline_corrupted_target() && corruptedTargetIndexes.size() == job.addresses.size()) {
+      // Offlining all targets would make the chain unavailable, even if each chunk has a good replica.
+      XLOGF(CRITICAL, "{} every replica has corrupted chunks, not offlining any target", job);
     } else if (config_.offline_corrupted_target()) {
       for (auto corruptedIdx : corruptedTargetIndexes) {
         const auto &address = job.addresses[corruptedIdx];
