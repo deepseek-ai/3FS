@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -83,8 +84,15 @@ class NumaBuffer {
 class KvCacheLibInMemoryClient final : public KvCacheLibClient,
                                        public std::enable_shared_from_this<KvCacheLibInMemoryClient> {
  public:
+  /// GROUP_WAITING_8 requires a positive multiple of 8 threads. Use complete groups that fit
+  /// within the available CPUs, with at least one group. hardware_concurrency() may return 0.
+  static constexpr uint32_t copyPoolThreadCount(uint32_t hardwareConcurrency) {
+    constexpr uint32_t kGroupSize = 8;
+    return std::max(kGroupSize, hardwareConcurrency / kGroupSize * kGroupSize);
+  }
+
   explicit KvCacheLibInMemoryClient(int /*numaNodeCount*/)
-      : copyPool_(std::thread::hardware_concurrency(),
+      : copyPool_(copyPoolThreadCount(std::thread::hardware_concurrency()),
                   "InMemCopy",
                   CPUExecutorGroup::ExecutorStrategy::GROUP_WAITING_8) {}
 
