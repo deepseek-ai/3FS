@@ -1,5 +1,7 @@
 #include <common/utils/SerDeser.h>
 #include <gtest/gtest.h>
+#include <limits>
+#include <type_traits>
 
 namespace hf3fs::tests {
 namespace {
@@ -124,6 +126,53 @@ TEST(Deserializer, testGetRaw) {
 
   ASSERT_TRUE(des.reachEnd());
   ASSERT_TRUE(!des.getRaw(1).hasValue());
+}
+
+TEST(Deserializer, testGetRawLengthOverflow) {
+  String s(16, 'x');
+  Deserializer des(s, 8);
+  const auto wrapLen = std::numeric_limits<size_t>::max() - 7;
+  auto res = des.getRaw(wrapLen);
+  ASSERT_TRUE(res.hasError());
+  ASSERT_EQ(res.error().code(), StatusCode::kDataCorruption);
+
+  Deserializer pastEnd(s, 32);
+  auto res2 = pastEnd.getRaw(1);
+  ASSERT_TRUE(res2.hasError());
+  ASSERT_EQ(res2.error().code(), StatusCode::kDataCorruption);
+
+  Deserializer empty{std::string_view{}};
+  auto res3 = empty.getRaw(0);
+  ASSERT_TRUE(res3.hasValue());
+  ASSERT_TRUE(res3.value().empty());
+}
+
+TEST(Deserializer, testGetIntFromCharOutOfRange) {
+  String s;
+  s.push_back(static_cast<char>(-128));
+
+  Deserializer desSigned(s);
+  auto ok = desSigned.getIntFromChar<int16_t>();
+  ASSERT_TRUE(ok.hasValue());
+  ASSERT_EQ(ok.value(), -128);
+
+  if constexpr (std::is_signed_v<char>) {
+    Deserializer desUnsigned(s);
+    auto err = desUnsigned.getIntFromChar<size_t>();
+    ASSERT_TRUE(err.hasError());
+    ASSERT_EQ(err.error().code(), StatusCode::kDataCorruption);
+  }
+}
+
+TEST(Deserializer, testGetShortStringNegativeLength) {
+  String s(127, 'a');
+  s.push_back(static_cast<char>(0x80));
+  s.push_back('z');
+
+  Deserializer des(s, 127);
+  auto res = des.getShortString();
+  ASSERT_TRUE(res.hasError());
+  ASSERT_EQ(res.error().code(), StatusCode::kDataCorruption);
 }
 
 }  // namespace
