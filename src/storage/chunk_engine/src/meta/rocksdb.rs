@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use sfzhou_rocksdb::{
     properties,
     statistics::{Histogram, StatsLevel as RocksdbStatsLevel, Ticker},
-    BlockBasedOptions, Cache, DBRawIterator, Options, ReadOptions, WriteOptions, DB,
+    BlockBasedOptions, Cache, DBRawIterator, DBRecoveryMode, Options, ReadOptions, WriteOptions,
+    DB,
 };
 pub use sfzhou_rocksdb::{DBPinnableSlice, WriteBatch, WriteBatchIterator};
 
@@ -152,6 +153,9 @@ impl RocksDB {
     pub fn open<T: MergeOp + 'static>(config: &RocksDBConfig) -> Result<Self> {
         let mut db_options = Options::default();
         db_options.create_if_missing(config.create);
+        // Same mode as KVStore. The default, PointInTime, drops a corrupt record and all records
+        // after it, and the open succeeds.
+        db_options.set_wal_recovery_mode(DBRecoveryMode::TolerateCorruptedTailRecords);
         db_options.set_merge_operator(
             "merge",
             |key, value, operands| T::full_merge(key, value, operands.iter()),
@@ -553,6 +557,46 @@ mod tests {
             ..Default::default()
         };
         assert!(RocksDB::open::<MetaMergeOp>(&config).is_err());
+    }
+
+    #[test]
+    fn test_rocksdb_corrupt_wal() {
+        use super::super::*;
+
+        // Reopen a DB with 16 records in the WAL after `change`, and count the records.
+        let reopen = |change: fn(&mut Vec<u8>)| {
+            let dir = tempfile::tempdir().unwrap();
+            let config = RocksDBConfig {
+                path: dir.path().into(),
+                create: true,
+                ..Default::default()
+            };
+            let rocksdb = RocksDB::open::<MetaMergeOp>(&config).unwrap();
+            for i in 0..16u8 {
+                rocksdb.put([i], [i; 64], true).unwrap();
+            }
+            drop(rocksdb);
+
+            let mut wals = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "log"));
+            let wal = wals.next().unwrap();
+            assert!(wals.next().is_none());
+            let mut data = std::fs::read(&wal).unwrap();
+            change(&mut data);
+            std::fs::write(&wal, data).unwrap();
+
+            RocksDB::open::<MetaMergeOp>(&config)
+                .map(|db| (0..16u8).filter(|i| db.get([*i]).unwrap().is_some()).count())
+        };
+
+        assert_eq!(reopen(|_| ()).unwrap(), 16);
+        // The last write was interrupted.
+        assert_eq!(reopen(|wal| wal.truncate(wal.len() - 10)).unwrap(), 15);
+        // A complete record is corrupt.
+        assert!(reopen(|wal| wal[50] ^= 1).is_err());
+        assert!(reopen(|wal| *wal.last_mut().unwrap() ^= 1).is_err());
     }
 
     #[test]
