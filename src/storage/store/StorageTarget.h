@@ -161,6 +161,17 @@ class StorageTarget : public enable_shared_from_this<StorageTarget> {
 
   Result<std::vector<ChunkId>> uncommitted() const { return ChunkEngine::queryUncommittedChunks(engine_, prefixId()); }
 
+  // Pending writes left by updates that failed after being prepared, see ChunkEngine.
+  std::optional<MessageTag> pendingRequest(const ChunkId &chunkId) const {
+    return ChunkEngine::pendingRequest(engine_, chunkId, prefixId());
+  }
+  std::set<ChunkId> pendingBatch(const ChunkId &chunkId) const {
+    return ChunkEngine::pendingBatch(engine_, chunkId, prefixId());
+  }
+  Result<Void> reopenPending(const ChunkId &chunkId, ChunkHolder &holder) const {
+    return ChunkEngine::reopenPending(engine_, chunkId, prefixId(), holder);
+  }
+
   // Commit pending writes when recovering the last serving replica.
   Result<Void> resetUncommitted(ChainVer chainVer);
 

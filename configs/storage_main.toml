@@ -988,6 +988,7 @@ rdma_transmission_req_timeout = '0ns'
 rdma_write_post_timeout = '0ns'
 read_only = false
 reject_non_blob_client = false
+resolve_pending_update_timeout = '10s'
 skip_deduplication = false
 sync_start_compression_level = 1
 sync_start_max_concurrency = 16

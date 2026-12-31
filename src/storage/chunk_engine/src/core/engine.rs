@@ -1428,6 +1428,94 @@ impl Engine {
         Ok(uncommitted_chunks)
     }
 
+    /// The request that prepared a pending write of this chunk, if there is one.
+    pub fn pending_request(&self, chunk_id: &[u8]) -> Option<PendingRequest> {
+        let prefix = chunk_id.get(..self.prefix_len)?;
+        let writing_list = self.writing_list.get(prefix)?;
+        writing_list
+            .get(chunk_id)
+            .map(|holder| PendingRequest::from(holder.chunk.meta()))
+    }
+
+    /// All aborted writes prepared by the same request as the pending write of
+    /// `chunk_id`, in ascending order of their IDs. A batch is committed atomically, so its
+    /// members have to be resolved together. Writes without a request identity
+    /// cannot be grouped and only return the chunk itself. Returns an empty list
+    /// if the chunk has no aborted write.
+    pub fn pending_batch(&self, chunk_id: &[u8]) -> Vec<(Bytes, ChunkMeta)> {
+        let Some(writing_list) = chunk_id
+            .get(..self.prefix_len)
+            .and_then(|prefix| self.writing_list.get(prefix))
+        else {
+            return Vec::new();
+        };
+        let Some(holder) = writing_list.get(chunk_id).filter(|holder| holder.abort) else {
+            return Vec::new();
+        };
+        let request = PendingRequest::from(holder.chunk.meta());
+        if !request.is_identified() {
+            return vec![(chunk_id.into(), holder.chunk.meta().clone())];
+        }
+        let mut chunks: Vec<_> = writing_list
+            .iter()
+            .filter(|(_, holder)| {
+                holder.abort && PendingRequest::from(holder.chunk.meta()) == request
+            })
+            .map(|(chunk_id, holder)| (chunk_id.clone(), holder.chunk.meta().clone()))
+            .collect();
+        chunks.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        chunks
+    }
+
+    /// Take over an aborted write that is already persisted, so that it can be
+    /// committed. Dropping the returned handle without committing it leaves the
+    /// write pending, as before. Returns `None` if the chunk has no pending write.
+    ///
+    /// The caller must hold the exclusive write lock of the chunk.
+    pub fn reopen_pending_chunk(&self, chunk_id: &[u8]) -> Result<Option<WritingChunk>> {
+        if chunk_id.len() < self.prefix_len {
+            return Err(Error::InvalidArg(format!(
+                "chunk id {:?} is too short for prefix {}",
+                chunk_id, self.prefix_len
+            )));
+        }
+        // Look up the committed chunk before locking the writing list.
+        let committed_ver = self.get(chunk_id)?.map(|chunk| chunk.meta().chunk_ver);
+        let Some(mut writing_list) = self.writing_list.get_mut(&chunk_id[..self.prefix_len]) else {
+            return Ok(None);
+        };
+        let Some(holder) = writing_list.get_mut(chunk_id) else {
+            return Ok(None);
+        };
+        if !holder.abort {
+            return Err(Error::InvalidArg(format!(
+                "chunk {} is in writing ({:?})",
+                hex::encode_upper(chunk_id),
+                holder.chunk.meta(),
+            )));
+        }
+        // Removing an absent chunk is a no-op whatever its version is.
+        let pending_ver = holder.chunk.meta().chunk_ver;
+        let absent_remove = holder.is_remove && committed_ver.is_none();
+        if !absent_remove && pending_ver != committed_ver.unwrap_or(0) + 1 {
+            return Err(Error::InvalidArg(format!(
+                "pending version {} of chunk {} does not follow committed version {:?}",
+                pending_ver,
+                hex::encode_upper(chunk_id),
+                committed_ver,
+            )));
+        }
+        holder.abort = false;
+        Ok(Some(WritingChunk {
+            chunk_id: chunk_id.into(),
+            chunk: holder.chunk.clone(),
+            list: self.writing_list.clone(),
+            prefix_len: self.prefix_len as _,
+            is_remove: holder.is_remove,
+            commit_succ: false,
+        }))
+    }
+
     /// Query chunks within a single range [begin, end) with a maximum count limit.
     /// Bounds and returned IDs are original application IDs, including the namespace.
     /// Each range must stay within one namespace and one encoding region. IDs whose
