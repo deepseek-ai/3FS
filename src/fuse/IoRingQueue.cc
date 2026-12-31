@@ -29,16 +29,16 @@ std::vector<IoRingJob> IoRing::jobsToProcStrict(int maxJobs) {
 
   std::lock_guard lock(cqeMtx_);
   auto spt = sqeTail.load();
-  auto sqes = sqeCount();
+  auto sqes = sqeCount(spt);
 
-  auto cqeAvail = entries - 1 - processing_ - cqeCount();
-  auto head = spt % entries, cnt = 0;
+  auto cqeAvail = availCqes();
+  auto head = spt, cnt = 0;
   for (int i = 0; i < sqes; i++) {
     int idx = (spt + i) % entries;
     auto sqe = sqeSection[idx];
-    const auto &args = ringSection[sqe.index];
     cnt++;
-    if (args.getSubmit()) {
+    // a bad index has no args to mark the end of its batch, so it ends the batch itself
+    if (!inRing(sqe.index) || ringSection[sqe.index].getSubmit()) {
       if (cqeAvail < cnt) break;
       jobs.emplace_back(claimJob(head, cnt));
       head = (spt + i + 1) % entries;
@@ -59,7 +59,7 @@ std::vector<IoRingJob> IoRing::jobsToProc(int maxJobs, int maxOutstanding, int m
 
   std::lock_guard lock(cqeMtx_);
   auto spt = sqeTail.load();
-  auto sqes = sqeCount();
+  auto sqes = sqeCount(spt);
 
   XLOGF(DBG, "got {} sqes to proc", sqes);
 
@@ -87,7 +87,7 @@ std::vector<IoRingJob> IoRing::jobsToProc(int maxJobs, int maxOutstanding, int m
     }
   }
 
-  auto cqeAvail = entries - 1 - processing_ - cqeCount();
+  auto cqeAvail = availCqes();
   while (sqes && (int)jobs.size() < maxJobs) {
     int toProc;
     if (ioDepth > 0) {
@@ -154,16 +154,17 @@ void IoRing::startJob(IoRingJob &job, int maxIos, size_t maxBytes) {
   }
   auto tail = sqeTail.load();
 
-  auto cqeAvail = entries - 1 - processing_ - cqeCount();
-  auto ext = std::min({sqeCount(), cqeAvail, maxIos - toProc});
+  auto cqeAvail = availCqes();
+  auto ext = std::min({sqeCount(tail), cqeAvail, maxIos - toProc});
   if (maxBytes) {
     size_t bytes = 0;
+    auto ioLen = [this](IoSqe sqe) { return inRing(sqe.index) ? ringSection[sqe.index].getIoLen() : 0; };
     for (int i = 0; i < toProc; ++i) {
-      bytes += ringSection[job.sqes[i].index].getIoLen();
+      bytes += ioLen(job.sqes[i]);
     }
     int n = 0;
     for (; n < ext; ++n) {
-      bytes += ringSection[sqeSection[(tail + n) % entries].index].getIoLen();
+      bytes += ioLen(sqeSection[(tail + n) % entries]);
       if (bytes > maxBytes) {
         break;
       }
@@ -188,7 +189,15 @@ void IoRing::completeSqes(const IoRingJob::Sqes &sqes, const std::vector<ssize_t
       const auto &sqe = sqes[i];
       auto r = res[i];
       if (!addCqe(sqe.index, r >= 0 ? r : -static_cast<ssize_t>(StatusCode::toErrno(-r)), sqe.userdata)) {
-        XLOGF(FATAL, "failed to add cqe");
+        // the client moved the cqe markers, there is nowhere to put the result
+        XLOGF_EVERY_MS(ERR,
+                       1000,
+                       "ioring {} failed to add cqe for sqe index {}, cqe head {} tail {} entries {}",
+                       name,
+                       sqe.index,
+                       cqeHead.load(),
+                       cqeTail.load(),
+                       entries);
       }
     }
     processing_ -= toProc;

@@ -363,14 +363,12 @@ CoTask<void> FuseClients::ioRingWorker(int i) {
         }
         XLOGF(DBG, "to do io job {} spt {} to proc {}", (void *)job.ior.get(), job.sqeProcTail, job.size());
         auto lookupFiles = [this](std::vector<std::shared_ptr<RcInode>> &ins,
-                                  const IoArgs *args,
-                                  const IoSqe *sqes,
-                                  int sqec) -> CoTask<void> {
+                                  const std::vector<IoArgs> &args) -> CoTask<void> {
           auto lastIid = 0ull;
 
           auto lock = co_await inodesMutex.co_scoped_lock_shared();
-          for (int i = 0; i < sqec; ++i) {
-            auto idn = args[sqes[i].index].fileIid;
+          for (size_t i = 0; i < args.size(); ++i) {
+            auto idn = args[i].fileIid;
             if (i && idn == lastIid) {
               ins.emplace_back(ins.back());
               continue;
@@ -382,60 +380,62 @@ CoTask<void> FuseClients::ioRingWorker(int i) {
             ins.push_back(it == inodes.end() ? (std::shared_ptr<RcInode>()) : it->second);
           }
         };
-        auto lookupBufs =
-            [this](std::vector<Result<lib::ShmBufForIO>> &bufs, const IoArgs *args, const IoSqe *sqe, int sqec) {
-              XLOGF(DBG, "bufs size {} args {} sqec {}", bufs.size(), (void *)args, sqec);
+        auto lookupBufs = [this](std::vector<Result<lib::ShmBufForIO>> &bufs, const std::vector<IoArgs> &args) {
+          XLOGF(DBG, "bufs size {} args {} sqec {}", bufs.size(), (void *)args.data(), args.size());
 
-              auto lastId = Uuid::zero();
-              std::shared_ptr<lib::ShmBuf> lastShm;
+          auto lastId = Uuid::zero();
+          std::shared_ptr<lib::ShmBuf> lastShm;
 
-              std::shared_lock lock(iovs.shmLock);
-              for (int i = 0; i < sqec; ++i) {
-                auto &arg = args[sqe[i].index];
-                Uuid id;
-                memcpy(id.data, arg.bufId, sizeof(id.data));
+          std::shared_lock lock(iovs.shmLock);
+          for (size_t i = 0; i < args.size(); ++i) {
+            auto &arg = args[i];
+            Uuid id;
+            memcpy(id.data, arg.bufId, sizeof(id.data));
 
-                std::shared_ptr<lib::ShmBuf> shm;
-                if (i && id == lastId) {
-                  shm = lastShm;
-                  XLOGF(DBG,
-                        "i {} id {} last id {} last shm {}",
-                        i,
-                        id.toHexString(),
-                        lastId.toHexString(),
-                        (void *)lastShm.get(),
-                        (void *)shm.get());
-                } else {
-                  auto it = iovs.shmsById.find(id);
-                  if (it == iovs.shmsById.end()) {
-                    bufs.emplace_back(makeError(StatusCode::kInvalidArg, "buf id not found"));
-                    XLOGF(DBG, "buf id not found");
-                    continue;
-                  }
-
-                  auto iovd = it->second;
-                  shm = iovs.iovs->table[iovd].load();
-                  XLOGF(DBG, "id {} iovd {} shm ptr {}", id.toHexString(), iovd, (void *)shm.get());
-                  if (!shm) {
-                    bufs.emplace_back(makeError(StatusCode::kInvalidArg, "buf id not found"));
-                    XLOGF(DBG, "buf id not found");
-                    continue;
-                  } else if (shm->size < arg.bufOff + arg.getIoLen()) {
-                    bufs.emplace_back(makeError(StatusCode::kInvalidArg, "invalid buf off and/or io len"));
-                    XLOGF(DBG, "invalid buf off and/or io len");
-                    continue;
-                  }
-
-                  lastId = id;
-                  lastShm = shm;
-
-                  XLOGF(DBG, "last id {} last shm {}", lastId.toHexString(), (void *)lastShm.get());
-                }
-
-                XLOGF(DBG, "shm buf #{} ptr {} buf off {}", i, (void *)shm.get(), arg.bufOff);
-                bufs.emplace_back(lib::ShmBufForIO(std::move(shm), arg.bufOff));
+            std::shared_ptr<lib::ShmBuf> shm;
+            if (lastShm && id == lastId) {
+              shm = lastShm;
+              XLOGF(DBG,
+                    "i {} id {} last id {} last shm {}",
+                    i,
+                    id.toHexString(),
+                    lastId.toHexString(),
+                    (void *)lastShm.get(),
+                    (void *)shm.get());
+            } else {
+              auto it = iovs.shmsById.find(id);
+              if (it == iovs.shmsById.end()) {
+                bufs.emplace_back(makeError(StatusCode::kInvalidArg, "buf id not found"));
+                XLOGF(DBG, "buf id not found");
+                continue;
               }
-            };
+
+              auto iovd = it->second;
+              shm = iovs.iovs->table[iovd].load();
+              XLOGF(DBG, "id {} iovd {} shm ptr {}", id.toHexString(), iovd, (void *)shm.get());
+              if (!shm) {
+                bufs.emplace_back(makeError(StatusCode::kInvalidArg, "buf id not found"));
+                XLOGF(DBG, "buf id not found");
+                continue;
+              }
+
+              lastId = id;
+              lastShm = shm;
+
+              XLOGF(DBG, "last id {} last shm {}", lastId.toHexString(), (void *)lastShm.get());
+            }
+
+            // also for an IO that reuses the previous one's buf
+            if (arg.bufOff >= shm->size || arg.getIoLen() > shm->size - arg.bufOff) {
+              bufs.emplace_back(makeError(StatusCode::kInvalidArg, "invalid buf off and/or io len"));
+              XLOGF(DBG, "invalid buf off and/or io len");
+              continue;
+            }
+
+            XLOGF(DBG, "shm buf #{} ptr {} buf off {}", i, (void *)shm.get(), arg.bufOff);
+            bufs.emplace_back(lib::ShmBufForIO(std::move(shm), arg.bufOff));
+          }
+        };
 
         co_await job.ior->process(job,
                                   processState,
