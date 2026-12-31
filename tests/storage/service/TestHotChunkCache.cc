@@ -1,12 +1,16 @@
 #include <algorithm>
 #include <folly/ScopeGuard.h>
+#include <folly/experimental/coro/BlockingWait.h>
 #include <string_view>
 #include <thread>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
+#include "chunk_engine/src/cxx.rs.h"
 #include "client/storage/StorageClient.h"
 #include "client/storage/StorageClientImpl.h"
+#include "client/storage/StorageMessenger.h"
 #include "common/monitor/Monitor.h"
 #include "common/utils/Size.h"
 #include "fbs/storage/Common.h"
@@ -580,6 +584,65 @@ TEST_F(TestHotChunkCache, BackgroundEvictsReplacedMetadataWithoutAnotherRead) {
   std::fill(readBuf.begin(), readBuf.end(), 0);
   ASSERT_OK(readFromChunk(firstChainId_, chunkId, readBuf).lengthInfo);
   EXPECT_EQ(readBuf, data);
+}
+
+TEST_F(TestHotChunkCache, ForceVerifyChecksumBypassesHotChunkCache) {
+  auto &server = *storageServers_.front();
+  auto &components = StorageServerHelper::components(server);
+  auto &storageConfig = const_cast<StorageOperator::Config &>(components.config.storage());
+  storageConfig.set_verify_all_fragments(false);
+  auto &verifyConfig = const_cast<VerifyWorker::Config &>(components.config.verify_worker());
+  verifyConfig.set_enable_verify(false);
+  verifyConfig.set_enable_resync(false);
+  ASSERT_OK(components.verifyWorker.stopAndJoin());
+  setAdmissionReadCount(1);
+
+  const ChunkId chunkId(1, 3);
+  std::vector<uint8_t> data(64_KB, 0xA5);
+  ASSERT_OK(writeToChunk(firstChainId_, chunkId, data).lengthInfo);
+  std::vector<uint8_t> readBuf(data.size());
+  ASSERT_OK(readAsUser(firstChainId_, chunkId, readBuf).lengthInfo);
+  ASSERT_EQ(readBuf, data);
+  ASSERT_EQ(hotChunkCache().totalEntries(), 1);
+
+  auto targetResult = components.targetMap.getByChainId(VersionedChainId{firstChainId_}, true);
+  ASSERT_OK(targetResult);
+  auto target = *targetResult;
+  ASSERT_NE(target->storageTarget, nullptr);
+  auto &engine = const_cast<chunk_engine::Engine &>(*components.storageTargets.engines().at(target->diskIndex));
+
+  std::string key;
+  key.reserve(sizeof(target->prefixId) + chunkId.data().size());
+  key.append(reinterpret_cast<const char *>(&target->prefixId), sizeof(target->prefixId));
+  key.append(chunkId.data());
+  std::string error;
+  const auto *rawChunk = engine.get_raw_chunk(ChunkEngine::toSlice(key), error);
+  ASSERT_TRUE(error.empty()) << error;
+  ASSERT_NE(rawChunk, nullptr);
+  SCOPE_EXIT { engine.release_raw_chunk(rawChunk); };
+
+  const auto fdAndOffset = rawChunk->fd_and_offset();
+  const uint8_t corruptedByte = data.front() ^ 0xFF;
+  ASSERT_EQ(::pwrite(fdAndOffset.normal_fd, &corruptedByte, 1, fdAndOffset.offset), 1);
+
+  const auto hitsBefore = hotChunkCache().hitCount();
+  BatchReadReq req;
+  req.payloads.emplace_back();
+  req.payloads.back().key = GlobalKey{target->vChainId, chunkId};
+  req.payloads.back().length = data.size();
+  req.checksumType = ChecksumType::CRC32C;
+  BITFLAGS_SET(req.featureFlags, FeatureFlags::BYPASS_RDMAXMIT);
+  BITFLAGS_SET(req.featureFlags, FeatureFlags::FORCE_VERIFY_CHECKSUM);
+
+  net::Client::Config messengerConfig;
+  client::StorageMessenger messenger(messengerConfig);
+  ASSERT_OK(messenger.start("TestHotChunkCache"));
+  auto serverAddress = server.groups().front()->addressList().front();
+  auto rsp = folly::coro::blockingWait(messenger.batchRead(serverAddress, req));
+  ASSERT_OK(rsp);
+  ASSERT_EQ(rsp->results.size(), 1);
+  ASSERT_ERROR(rsp->results.front().lengthInfo, StorageCode::kChecksumMismatch);
+  EXPECT_EQ(hotChunkCache().hitCount(), hitsBefore);
 }
 
 }  // namespace

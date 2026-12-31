@@ -594,7 +594,8 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(const BatchReadReq &req, serd
   rsp.results.resize(req.payloads.size());
   BatchReadJob batch(req.payloads, rsp.results, req.checksumType);
 
-  if (BITFLAGS_CONTAIN(req.featureFlags, FeatureFlags::FORCE_VERIFY_CHECKSUM)) {
+  const auto forceVerifyChecksum = BITFLAGS_CONTAIN(req.featureFlags, FeatureFlags::FORCE_VERIFY_CHECKSUM);
+  if (forceVerifyChecksum) {
     batch.setRecalculateChecksum();
   }
   if (req.retryCount > 0 || config_.verify_all_fragments()) {
@@ -698,7 +699,7 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(const BatchReadReq &req, serd
       hotChunkCache.finishPopulate(key);
     }
   };
-  {
+  if (!forceVerifyChecksum) {
     const bool cacheEnabled = !bypassDiskIO && hotChunkCache.enabled();
     const bool canPopulateCache = req.userInfo.uid >= flat::Uid{10};
     const double admissionReadRatio = hotChunkCache.config().admission_read_ratio();
