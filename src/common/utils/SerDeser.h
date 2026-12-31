@@ -97,11 +97,11 @@ struct Deserializer {
 #define CHECK_BUFFER_LENGTH(n)                                                                       \
   do {                                                                                               \
     auto nn = (n);                                                                                   \
-    if (pos_ + nn > s_.size()) {                                                                     \
+    if (pos_ > s_.size() || nn > s_.size() - pos_) {                                                 \
       String msg = fmt::format("Data Corruption when deserialize at pos {}: need {}, remaining {}.", \
                                pos_,                                                                 \
                                nn,                                                                   \
-                               s_.size() - pos_);                                                    \
+                               pos_ > s_.size() ? size_t{0} : s_.size() - pos_);                     \
       return folly::makeUnexpected(Status(StatusCode::kDataCorruption, std::move(msg)));             \
     }                                                                                                \
   } while (false)
@@ -113,10 +113,15 @@ struct Deserializer {
 
   template <typename T>
   Result<T> getIntFromChar() noexcept {
-    return getChar().then([](char c) {
-      assert(isSafeConvertTo<T>(c));
-      return static_cast<T>(c);
-    });
+    auto c = getChar();
+    RETURN_ON_ERROR(c);
+    if (UNLIKELY(!isSafeConvertTo<T>(*c))) {
+      String msg = fmt::format("Data Corruption when deserialize int from char at pos {}: value {} out of range.",
+                               pos_ - 1,
+                               static_cast<int>(*c));
+      return folly::makeUnexpected(Status(StatusCode::kDataCorruption, std::move(msg)));
+    }
+    return static_cast<T>(*c);
   }
 
   Result<std::string_view> getShortString() noexcept {
@@ -146,7 +151,7 @@ struct Deserializer {
 
   Result<std::string_view> getRaw(size_t length) noexcept {
     CHECK_BUFFER_LENGTH(length);
-    std::string_view res(&s_[pos_], length);
+    std::string_view res = s_.substr(pos_, length);
     pos_ += length;
     return res;
   }
