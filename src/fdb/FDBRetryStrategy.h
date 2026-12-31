@@ -76,6 +76,11 @@ class FDBRetryStrategy {
   }
 
   CoTryTask<void> fdbBackoff(FDBTransaction *txn, Status error) {
+    if (!TransactionHelper::isRetryable(error, config_.retryMaybeCommitted)) {
+      XLOGF(ERR, "Transaction error not retryable: {}, errcode {}", error, txn->errcode());
+      co_return makeError(std::move(error));
+    }
+
     auto errcode = txn->errcode();
     if (UNLIKELY(!errcode)) {
       XLOGF_IF(CRITICAL,
