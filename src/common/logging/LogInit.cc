@@ -29,10 +29,10 @@ bool &getLogInited() {
   return logInited;
 }
 
-void initLog(const String &config, bool force) {
+void initLog(const String &config, bool force, auto initialize) {
   auto lockGuard = getInitLogMutexGuard();
   if (force || !getLogInited()) {
-    folly::initLoggingOrDie(config);
+    initialize(config);
     getLogInited() = true;
   }
 }
@@ -43,7 +43,7 @@ bool init(const String &config) {
   tryInitLogHandlers();
 
   try {
-    initLog(config, /*force=*/true);
+    initLog(config, /*force=*/true, folly::initLogging);
   } catch (const std::exception &ex) {
     fprintf(stderr, "error parsing logging configuration: %s\n", ex.what());
     return false;
@@ -54,11 +54,11 @@ bool init(const String &config) {
 
 void initOrDie(const String &config) {
   tryInitLogHandlers();
-  initLog(config, /*force=*/true);
+  initLog(config, /*force=*/true, folly::initLoggingOrDie);
 }
 
 void tryInitOrDie(const String &config) {
   tryInitLogHandlers();
-  initLog(config, /*force=*/false);
+  initLog(config, /*force=*/false, folly::initLoggingOrDie);
 }
 }  // namespace hf3fs::logging
