@@ -450,14 +450,13 @@ CoTask<IOResult> ReliableForwarding::doForward(const UpdateReq &req,
 
   const auto *error = findBatchError(updateResult->result);
   if (LIKELY(!error)) {
-    if (target.vChainId.chainVer < updateResult->result.commitChainVer) {
-      auto msg = fmt::format("chain version local < remote, req {} local {} remote {}",
-                             updateReq,
-                             target,
-                             updateResult->result);
-      XLOG(ERR, msg);
-      recordGuard.reportWithCode(StorageCode::kChainVersionMismatch);
-      co_return list_make_error(req.payload, makeError(StorageCode::kChainVersionMismatch, std::move(msg)));
+    LIST_FOREACH(result, updateResult->result) {
+      if (target.vChainId.chainVer < result->commitChainVer) {
+        auto msg = fmt::format("chain version local < remote, req {} local {} remote {}", updateReq, target, *result);
+        XLOG(ERR, msg);
+        recordGuard.reportWithCode(StorageCode::kChainVersionMismatch);
+        co_return list_make_error(req.payload, makeError(StorageCode::kChainVersionMismatch, std::move(msg)));
+      }
     }
 
     auto tag = monitor::instanceTagSet(fmt::format("{}", target.targetId));

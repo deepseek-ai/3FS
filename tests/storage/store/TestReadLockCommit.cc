@@ -145,5 +145,50 @@ TEST_F(TestReadLockCommit, PureReadLocksDoNotCreateChunks) {
   ASSERT_ERROR(target_->queryChunk(lastGuardId), StorageCode::kChunkMetadataNotFound);
 }
 
+TEST_F(TestReadLockCommit, MixedBatchPreservesPerItemCommitChainVer) {
+  constexpr ChainVer kGuardChainVer{9};
+  const ChunkId firstGuardId{0, 6};
+  const ChunkId writeId{0, 7};
+  const ChunkId lastGuardId{0, 8};
+  auto contexts = readLock(firstGuardId);
+  contexts.commitIO.commitChainVer = kGuardChainVer;
+  contexts.next = std::make_shared<CommitContext>();
+  auto &writeContext = *contexts.next;
+  writeContext.next = std::make_shared<CommitContext>(readLock(lastGuardId));
+  writeContext.next->commitIO.commitChainVer = kGuardChainVer;
+
+  UpdateIO write;
+  write.key = {{target_->chainId(), kChainVer}, writeId};
+  write.updateType = UpdateType::WRITE;
+  write.updateVer = ChunkVer{1};
+  write.chunkSize = kChunkSize;
+  write.length = kChunkSize;
+  std::string data(kChunkSize, 'C');
+  UpdateJob writeJob(requestCtx_, write, writeContext, {}, target_);
+  writeJob.state().data = reinterpret_cast<const uint8_t *>(data.data());
+  run(writeJob);
+  ASSERT_OK(writeJob.result().lengthInfo);
+
+  writeContext.commitIO.key = write.key;
+  writeContext.commitIO.commitVer = ChunkVer{1};
+  writeContext.commitIO.commitChainVer = kChainVer;
+  ASSERT_NO_FATAL_FAILURE(persist(contexts));
+
+  UpdateJob commitJob(requestCtx_, contexts, {}, target_);
+  run(commitJob);
+  ASSERT_EQ(list_length(commitJob.result()), 3);
+  auto *result = &commitJob.result();
+  for (size_t i = 0; i < 3; ++i, result = result->next.get()) {
+    ASSERT_OK(result->lengthInfo);
+    EXPECT_EQ(result->commitChainVer, i == 1 ? kChainVer : kGuardChainVer);
+  }
+
+  auto metadata = target_->queryChunk(writeId);
+  ASSERT_OK(metadata);
+  EXPECT_EQ(metadata->chainVer, kChainVer);
+  ASSERT_ERROR(target_->queryChunk(firstGuardId), StorageCode::kChunkMetadataNotFound);
+  ASSERT_ERROR(target_->queryChunk(lastGuardId), StorageCode::kChunkMetadataNotFound);
+}
+
 }  // namespace
 }  // namespace hf3fs::storage

@@ -73,11 +73,12 @@ class UpdateJob {
   auto &options() { return options_; }
   auto &result() { return result_; }
   auto &state() { return state_; }
-  ChainVer commitChainVer() const {
+  ChainVer commitChainVer() const { return commitChainVer(commitctx_); }
+  ChainVer commitChainVer(const CommitContext &ctx) const {
     if (options_.isSyncing) {
       return options_.commitChainVer;
     } else if (type() == UpdateType::COMMIT) {
-      return commitIO().commitChainVer;
+      return ctx.commitIO.commitChainVer;
     } else {
       return updateIO_.key.vChainId.chainVer;
     }
