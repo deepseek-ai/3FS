@@ -665,7 +665,9 @@ impl Engine {
         let data = if req.length != 0 {
             let data =
                 unsafe { std::slice::from_raw_parts(req.data as *const _, req.length as usize) };
-            if req.without_checksum {
+            // Other write paths derive the checksum from the data they store, so hashing it
+            // here as well would only compare the result with itself.
+            if req.without_checksum && (req.inline_chunk || req.uses_64kib_extents()) {
                 req.checksum = crc_fast::crc32_iscsi(data);
             }
             data

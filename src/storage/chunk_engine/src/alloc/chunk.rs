@@ -303,16 +303,18 @@ impl Chunk {
         Self::BUFFER.with(|v| {
             let mut vec = v.borrow_mut();
             if !skip_read {
-                let crc32c = crc_fast::crc32_iscsi(data);
-                if checksum != crc32c {
-                    req.out_checksum_mismatch_source =
-                        ChecksumMismatchSource::IncomingWrite as u8;
-                    req.out_checksum_mismatch_expected = checksum;
-                    req.out_checksum_mismatch_actual = crc32c;
-                    return Err(Error::ChecksumMismatch(format!(
-                        "checksum mismatch in copy_on_write: calculated={:08X}, provided={:08X}",
-                        crc32c, checksum
-                    )));
+                if !req.without_checksum {
+                    let crc32c = crc_fast::crc32_iscsi(data);
+                    if checksum != crc32c {
+                        req.out_checksum_mismatch_source =
+                            ChecksumMismatchSource::IncomingWrite as u8;
+                        req.out_checksum_mismatch_expected = checksum;
+                        req.out_checksum_mismatch_actual = crc32c;
+                        return Err(Error::ChecksumMismatch(format!(
+                            "checksum mismatch in copy_on_write: calculated={:08X}, provided={:08X}",
+                            crc32c, checksum
+                        )));
+                    }
                 }
 
                 // aligned read.
@@ -376,7 +378,7 @@ impl Chunk {
             if skip_read && offset == 0 {
                 req.checksum_reuse = 1;
                 new_chunk.meta.update_checksums_for_rewrite(data);
-                if checksum != new_chunk.meta.checksum {
+                if !req.without_checksum && checksum != new_chunk.meta.checksum {
                     req.out_checksum_mismatch_source =
                         ChecksumMismatchSource::IncomingWrite as u8;
                     req.out_checksum_mismatch_expected = checksum;
@@ -688,7 +690,7 @@ impl Chunk {
         }
 
         // Verify caller-provided checksum matches actual data.
-        if !data.is_empty() {
+        if !data.is_empty() && !req.without_checksum {
             let actual_crc = crc_fast::crc32_iscsi(data);
             if actual_crc != checksum {
                 req.out_checksum_mismatch_source = ChecksumMismatchSource::IncomingWrite as u8;

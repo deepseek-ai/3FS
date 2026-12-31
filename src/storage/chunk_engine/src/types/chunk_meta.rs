@@ -161,14 +161,25 @@ impl ChunkMeta {
             return;
         }
 
-        // Compute overall checksum directly on full data (avoids N combine operations).
-        self.checksum = crc_fast::crc32_iscsi(data);
+        self.checksum = self.push_fragment_checksums(0, data);
+    }
 
-        // Compute per-fragment checksums individually.
+    /// Append the checksum of every fragment of `data`, which must start on a fragment
+    /// boundary, and return the overall checksum extended from `checksum` by `data`.
+    ///
+    /// Full fragments are hashed once: their contribution to the overall checksum comes
+    /// from a table lookup. Only a partial last fragment is hashed a second time.
+    fn push_fragment_checksums(&mut self, mut checksum: u32, data: &[u8]) -> u32 {
         for fragment in data.chunks(FRAGMENT_SIZE) {
-            self.fragment_checksums
-                .push(crc_fast::crc32_iscsi(fragment));
+            let fragment_checksum = crc_fast::crc32_iscsi(fragment);
+            self.fragment_checksums.push(fragment_checksum);
+            checksum = if fragment.len() == FRAGMENT_SIZE {
+                crc32c_combine_full_fragment(checksum, fragment_checksum)
+            } else {
+                crc32c_append(checksum, fragment)
+            };
         }
+        checksum
     }
 
     /// Incrementally update `len`, overall checksum, and fragment checksums when appending data.
@@ -187,8 +198,8 @@ impl ChunkMeta {
     /// data (see `Engine::update_chunk`).
     ///
     /// Normal operation:
-    /// - The overall checksum is updated by continuing the CRC32C computation from the
-    ///   existing internal state (via `crc32c_append`), without any combine operations.
+    /// - The overall checksum is extended from the existing one. Full fragments are combined
+    ///   by table lookup, so their data is hashed only once.
     /// - If there is a partially filled last fragment (i.e. `self.len % FRAGMENT_SIZE != 0`
     ///   before the append), the new data is first used to complete that fragment, updating
     ///   the last entry in `fragment_checksums`.
@@ -205,10 +216,7 @@ impl ChunkMeta {
             ));
         }
 
-        // Compute overall checksum in one shot by directly hashing append data
-        // continuing from the existing CRC state (no combine needed).
-        let new_checksum = crc32c_append(self.checksum, data);
-
+        let mut new_checksum = self.checksum;
         let last_fragment_len = self.len as usize % FRAGMENT_SIZE;
         self.len += data.len() as u32;
         if last_fragment_len > 0 {
@@ -218,17 +226,11 @@ impl ChunkMeta {
                 .last_mut()
                 .expect("fragment_checksums should not be empty");
             *last_fragment_crc32c = crc32c_append(*last_fragment_crc32c, &data[..fragment_len]);
+            new_checksum = crc32c_append(new_checksum, &data[..fragment_len]);
             data = &data[fragment_len..];
         }
 
-        if !data.is_empty() {
-            for fragment in data.chunks(FRAGMENT_SIZE) {
-                self.fragment_checksums
-                    .push(crc_fast::crc32_iscsi(fragment));
-            }
-        }
-
-        self.checksum = new_checksum;
+        self.checksum = self.push_fragment_checksums(new_checksum, data);
         Ok(())
     }
 }
@@ -344,5 +346,32 @@ mod tests {
         assert_eq!(der.access_timestamp, ts);
         assert_eq!(der.access_timestamp.primary_ts(), 100);
         assert_eq!(der.access_timestamp.secondary_ts(), 200);
+    }
+
+    /// Overall and fragment checksums must equal direct hashes of the same bytes, whatever
+    /// the sizes and alignments of the writes that produced them.
+    #[test]
+    fn test_checksums_match_direct_hash() {
+        const F: usize = FRAGMENT_SIZE;
+        let data: Vec<u8> = (0..4 * F + 4097)
+            .map(|i| (i * 31 + i / 251) as u8)
+            .collect();
+        let check = |meta: &ChunkMeta, len: usize| {
+            assert_eq!(meta.len as usize, len);
+            assert_eq!(meta.checksum, crc32c::crc32c(&data[..len]), "len {len}");
+            let expected: Vec<u32> = data[..len].chunks(F).map(crc32c::crc32c).collect();
+            assert_eq!(meta.fragment_checksums.as_slice(), expected.as_slice());
+        };
+        let sizes = [0, 1, 4096, F - 1, F, F + 1, 2 * F, 3 * F + 777, data.len()];
+        for first in sizes {
+            let mut meta = ChunkMeta::default();
+            meta.update_checksums_for_rewrite(&data[..first]);
+            check(&meta, first);
+            for end in sizes.into_iter().filter(|end| *end >= first) {
+                let mut meta = meta.clone();
+                meta.update_for_append(&data[first..end]).unwrap();
+                check(&meta, end);
+            }
+        }
     }
 }
