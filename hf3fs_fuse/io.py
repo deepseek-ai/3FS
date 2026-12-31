@@ -120,8 +120,8 @@ def read_file(fn, hf3fs_mount_point=None, block_size=1 << 30, off=0, priority=No
 
     bufs = []
 
+    fd = os.open(fn, os.O_RDONLY)
     try:
-        fd = os.open(fn, os.O_RDONLY)
         register_fd(fd)
         shm = multiprocessing.shared_memory.SharedMemory(size=block_size, create=True)
         iov = make_iovec(shm, hf3fs_mount_point)

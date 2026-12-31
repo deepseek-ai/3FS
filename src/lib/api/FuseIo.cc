@@ -333,7 +333,13 @@ int hf3fs_extract_mount_point(char *hf3fs_mount_point, int size, const char *pat
   // std::vector<boost : fileystem::path> mpv(mps.begin(), mps.end());
   // std::sort(mpv.begin(), mpv.end(), [](const auto &a, const auto &b) { return a.size() > b.size(); });
 
-  auto rp = boost::filesystem::canonical(boost::filesystem::path(path)).lexically_normal();
+  // The callers may be C code, so report a path that cannot be resolved instead of throwing.
+  boost::system::error_code ec;
+  auto rp = boost::filesystem::canonical(boost::filesystem::path(path), ec).lexically_normal();
+  if (ec) {
+    XLOGF(DBG, "cannot resolve path {}: {}", path, ec.message());
+    return -1;
+  }
   //  for (const auto &mp : mpv) {
   for (auto it = mps.crbegin(); it != mps.crend(); ++it) {
     auto &mp = *it;
