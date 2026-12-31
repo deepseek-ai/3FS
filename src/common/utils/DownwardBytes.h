@@ -20,8 +20,10 @@ class DownwardBytes {
   DownwardBytes(const DownwardBytes &o)
       : offset_(o.offset_),
         capacity_(o.capacity_),
-        data_(Allocator::allocate(capacity_)) {
-    std::memcpy(this->data(), o.data(), o.size());
+        data_(capacity_ ? Allocator::allocate(capacity_) : nullptr) {
+    if (auto length = o.size()) {
+      std::memcpy(this->data(), o.data(), length);
+    }
   }
   DownwardBytes(DownwardBytes &&o)
       : offset_(std::exchange(o.offset_, 0)),
@@ -31,14 +33,18 @@ class DownwardBytes {
 
   DownwardBytes &operator=(const DownwardBytes &o) {
     if (std::addressof(o) != this) {
-      reserve(o.size());
-      offset_ = capacity_ - o.size();
-      std::memcpy(this->data(), o.data(), o.size());
+      auto length = o.size();
+      reserve(length);
+      offset_ = capacity_ - length;
+      if (length) {
+        std::memcpy(this->data(), o.data(), length);
+      }
     }
     return *this;
   }
   DownwardBytes &operator=(DownwardBytes &&o) {
     if (std::addressof(o) != this) {
+      reset();
       offset_ = std::exchange(o.offset_, 0);
       capacity_ = std::exchange(o.capacity_, 0);
       data_ = std::exchange(o.data_, nullptr);
@@ -55,6 +61,9 @@ class DownwardBytes {
   operator std::string_view() const { return std::string_view{reinterpret_cast<const char *>(data()), size()}; }
 
   void append(auto *data, size_t size) {
+    if (UNLIKELY(size == 0)) {
+      return;
+    }
     reserve(this->size() + size);
     offset_ -= size;
     std::memcpy(this->data(), data, size);
@@ -84,7 +93,9 @@ class DownwardBytes {
       } else {
         offset_ = newCap;
       }
-      Allocator::deallocate(data_, capacity_);
+      if (data_) {
+        Allocator::deallocate(data_, capacity_);
+      }
       capacity_ = newCap;
       data_ = newBuf;
     }
@@ -137,6 +148,9 @@ class DownwardBytes<UserBufferAllocator> {
   operator std::string_view() const { return std::string_view{reinterpret_cast<const char *>(data()), size()}; }
 
   void append(auto *data, size_t size) {
+    if (UNLIKELY(size == 0)) {
+      return;
+    }
     if (offset_ < size) {
       XLOGF(FATAL, "insufficient capacity! cap {} offset {} size {}", capacity_, offset_, size);
     }
