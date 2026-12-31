@@ -486,7 +486,11 @@ fn check_aborted_replacement(
 
     config.create = false;
     let engine = Engine::open(&config).unwrap();
-    engine.check_dirty_chunks_on_load(false).unwrap();
+    let result = engine.check_dirty_chunks_on_load(false);
+    if common::fiemap_unsupported(&result) {
+        return;
+    }
+    result.unwrap();
     assert_contents(&engine.get(id).unwrap().unwrap(), &original, normal);
     assert_contents(&pending_reader(&engine, id), &expected, normal);
     engine.handle_uncommitted_chunks(b"a:", 1).unwrap();
