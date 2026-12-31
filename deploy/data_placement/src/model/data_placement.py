@@ -515,8 +515,10 @@ class DataPlacementModel(object):
       else:
         return calc_peer_recovery_traffic(model, disk, peer) <= self.max_recovery_traffic_on_peer + self.relax_ub
 
+    # The upper bound is built first for every pair. Reuse its symbolic sum
+    # instead of rebuilding all group terms for each additional bound.
     def peer_recovery_traffic_lower_bound(model, disk, peer):
-      return calc_peer_recovery_traffic(model, disk, peer) >= max(0, self.max_recovery_traffic_on_peer - self.relax_lb)
+      return model.peer_recovery_traffic_upper_bound_eqn[disk, peer].body >= max(0, self.max_recovery_traffic_on_peer - self.relax_lb)
 
     def quadratic_obj(model):
       return po.quicksum(calc_peer_recovery_traffic(model, disk, peer)**2 for disk, peer in model.disk_pairs)
@@ -536,9 +538,9 @@ class DataPlacementModel(object):
         model.min_peer_traffic = po.Var(domain=po.NonNegativeReals)
         model.max_peer_traffic = po.Var(domain=po.NonNegativeReals)
         def min_peer_traffic_bound(model, disk, peer):
-          return model.min_peer_traffic <= calc_peer_recovery_traffic(model, disk, peer)
+          return model.min_peer_traffic <= model.peer_recovery_traffic_upper_bound_eqn[disk, peer].body
         def max_peer_traffic_bound(model, disk, peer):
-          return model.max_peer_traffic >= calc_peer_recovery_traffic(model, disk, peer)
+          return model.max_peer_traffic >= model.peer_recovery_traffic_upper_bound_eqn[disk, peer].body
         model.min_peer_traffic_bound_eqn = po.Constraint(model.disk_pairs, rule=min_peer_traffic_bound)
         model.max_peer_traffic_bound_eqn = po.Constraint(model.disk_pairs, rule=max_peer_traffic_bound)
         model.obj = po.Objective(expr=model.max_peer_traffic - model.min_peer_traffic, sense=po.minimize)

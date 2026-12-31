@@ -50,6 +50,19 @@ placement_params = [
 qlinearize = [False, True]
 relax_lb = [1, 2]
 
+@pytest.mark.parametrize('qlinearize', qlinearize)
+def test_peer_traffic_bounds_share_expression(qlinearize):
+  model = DataPlacementModel("CR", 4, 2, num_targets_per_disk=1, qlinearize=qlinearize)
+  instance = model.build_model(feasibility_model=True)
+  upper = instance.peer_recovery_traffic_upper_bound_eqn[1, 2]
+  lower = instance.peer_recovery_traffic_lower_bound_eqn[1, 2]
+  assert upper.body is lower.body
+
+  model._seed_from_incidence(instance, {(1, 1): True, (2, 1): True, (3, 2): True, (4, 2): True})
+  assert upper() == lower() == 1
+  model._seed_from_incidence(instance, {(1, 1): True, (3, 1): True, (2, 2): True, (4, 2): True})
+  assert upper() == lower() == 0
+
 @pytest.mark.parametrize('qlinearize', qlinearize[1:])
 @pytest.mark.parametrize('relax_lb', relax_lb)
 @pytest.mark.parametrize('placement_params', placement_params)
