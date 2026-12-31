@@ -47,6 +47,14 @@ def generate_chains_for_column(
   assert len(incidence_matrix) % group_size == 0, f"{len(incidence_matrix)=} % {group_size=} != 0"
   assert len(incidence_matrix) == num_nodes * num_targets_per_disk, f"{len(incidence_matrix)=} != {num_nodes=} * {num_targets_per_disk=}"
 
+  # target_pos below slices the sorted group IDs into fixed-width rows.
+  # Checking only the total would let one node's entries spill into the next.
+  row_sizes = Counter(nodes)
+  for node in range(1, num_nodes + 1):
+    if row_sizes[node] != num_targets_per_disk:
+      raise ValueError(f"incidence matrix node {node} has {row_sizes[node]} targets per disk, "
+                       f"expected {num_targets_per_disk}")
+
   chain_target_list: Dict[int, List[Target]] = defaultdict(list)
 
   for disk_index in range(num_disks_per_node):
@@ -267,7 +275,10 @@ def main():
     parser.error("expected 1 to 999 disks per node and 1 to 99 targets per disk")
   args.node_id_list = resolve_node_id_list(args.node_id_begin, args.node_id_end, args.node_id_list)
 
-  chain_list = generate_chains(**vars(args), incidence_matrix=incidence_matrix)
+  try:
+    chain_list = generate_chains(**vars(args), incidence_matrix=incidence_matrix)
+  except ValueError as error:
+    parser.error(str(error))
 
   os.makedirs(args.output_path, exist_ok=True)
 
