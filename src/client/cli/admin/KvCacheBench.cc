@@ -10,6 +10,7 @@
 #include <folly/executors/thread_factory/NamedThreadFactory.h>
 #include <folly/futures/Future.h>
 #include <folly/logging/xlog.h>
+#include <limits>
 #include <mutex>
 #include <numa.h>
 #include <numeric>
@@ -23,6 +24,7 @@
 #include "client/cli/common/Dispatcher.h"
 #include "client/cli/common/Utils.h"
 #include "client/kvcache/KvCacheClient.h"
+#include "client/kvcache/prefix/KvCachePrefixCheck.h"
 #include "common/net/ib/RDMABuf.h"
 #include "common/utils/Duration.h"
 #include "common/utils/Result.h"
@@ -71,6 +73,8 @@ struct BenchContext {
   std::atomic<size_t> &totalOverwrites;
   std::atomic<size_t> &totalRemoved;
   std::atomic<size_t> &totalNotFound;
+  kvcache::KvCachePrefixCheck *prefixChecker = nullptr;
+  std::atomic<size_t> estimatedPrefixBlocks{};
 };
 
 // Check a per-blob Result. kBlobAlreadyExists is treated as success.
@@ -238,6 +242,10 @@ CoTryTask<ReadBatchResult> readBatch(BenchContext &ctx,
                                      uint32_t &keysProcessed,
                                      uint32_t curBatch,
                                      bool isRand) {
+  if (ctx.prefixChecker && (isRand || curBatch != ctx.treeDepth || myKeyStart % ctx.treeDepth || myKeyCount == 0 ||
+                            myKeyCount % ctx.treeDepth || keysProcessed % ctx.treeDepth)) {
+    co_return makeError(StatusCode::kInvalidArg, "--prefix_check requires one complete root-to-leaf path per batch");
+  }
   std::vector<kvcache::KvBlobReadReq> reqs;
   reqs.reserve(curBatch);
 
@@ -279,6 +287,21 @@ CoTryTask<ReadBatchResult> readBatch(BenchContext &ctx,
         reqs.emplace_back(std::move(key), rdmaBuf.subrange(dataOffset, ctx.bufSizePerBlob));
       }
     }
+  }
+
+  if (ctx.prefixChecker) {
+    // Wrap only at a tree boundary, even if a long timed run exceeds UINT32_MAX keys.
+    if (ctx.timedMode && keysProcessed == myKeyCount) keysProcessed = 0;
+    auto estimate = co_await ctx.prefixChecker->check(reqs, ctx.timeout);
+    if (!estimate) {
+      ctx.totalErrors.fetch_add(1);
+      if (!ctx.ignoreErrors) co_return makeError(estimate.error());
+      XLOGF(WARN, "prefix check error: {}", estimate.error());
+      co_return ReadBatchResult{};
+    }
+    // A short prefix says nothing about the presence of individual later keys.
+    ctx.estimatedPrefixBlocks.fetch_add(*estimate);
+    co_return ReadBatchResult{.ops = 1};
   }
 
   auto results = co_await ctx.client.read(ctx.table, reqs, ctx.metaOnly, ctx.timeout, ctx.skipUpdateAccessTs);
@@ -353,6 +376,13 @@ auto getParser() {
       .help("read only blob metadata, skip data transfer")
       .default_value(false)
       .implicit_value(true);
+  parser.add_argument("--prefix_check")
+      .help(
+          "estimate one contiguous prefix per batch for routing only. Requires --rw read --meta_only "
+          "--skip_update_access_ts and --batch equal to --tree_depth")
+      .default_value(false)
+      .implicit_value(true);
+  parser.add_argument("--gc_trace_dir").help("optional GC trace directory for --prefix_check");
   parser.add_argument("--check_fast_path")
       .help("override enable_check_fast_path (true/false) for --table")
       .default_value(std::string{""});
@@ -410,6 +440,8 @@ CoTryTask<Dispatcher::OutputTable> handle(IEnv &ienv,
   auto ignoreErrors = parser.get<bool>("--ignore_errors");
   auto skipUpdateAccessTs = parser.get<bool>("--skip_update_access_ts");
   auto metaOnly = parser.get<bool>("--meta_only");
+  auto prefixCheck = parser.get<bool>("--prefix_check");
+  auto gcTraceDir = parser.present<std::string>("--gc_trace_dir");
   auto timeout_us = parser.get<uint64_t>("--timeout");
   std::optional<uint64_t> timeout = timeout_us > 0 ? std::optional(timeout_us) : std::nullopt;
 
@@ -421,6 +453,20 @@ CoTryTask<Dispatcher::OutputTable> handle(IEnv &ienv,
   }
   if (metaOnly && verify) {
     co_return makeError(StatusCode::kInvalidArg, "--meta_only and --verify are mutually exclusive");
+  }
+  if (gcTraceDir && !prefixCheck) {
+    co_return makeError(StatusCode::kInvalidArg, "--gc_trace_dir requires --prefix_check");
+  }
+  if (prefixCheck) {
+    if (rw != "read" || !metaOnly || !skipUpdateAccessTs || batchSize != treeDepth) {
+      co_return makeError(StatusCode::kInvalidArg,
+                          "--prefix_check requires --rw read --meta_only --skip_update_access_ts "
+                          "and --batch equal to --tree_depth");
+    }
+    if (coroutines > numTrees || numTrees > std::numeric_limits<uint32_t>::max() / treeDepth) {
+      co_return makeError(StatusCode::kInvalidArg,
+                          "--prefix_check requires at least one tree per coroutine and at most UINT32_MAX keys");
+    }
   }
 
   // 2. Load KvCacheClientConfig from AdminEnv.
@@ -521,6 +567,14 @@ CoTryTask<Dispatcher::OutputTable> handle(IEnv &ienv,
     co_return makeError(startResult.error());
   }
   SCOPE_EXIT { kvClient->stop(); };
+  std::unique_ptr<kvcache::KvCachePrefixCheck> checker;
+  if (prefixCheck) {
+    auto opened = kvcache::KvCachePrefixCheck::open(*kvClient, tableName, {.traceDir = gcTraceDir.value_or("")});
+    CO_RETURN_AND_LOG_ON_ERROR(opened);
+    checker = std::move(*opened);
+    fmt::print(stdout,
+               "prefix_check enabled. One op is a routing estimate for one tree. Validate full reads before reuse.\n");
+  }
 
   // 3. Pre-allocate RDMA buffer pool (matching IOBench pattern).
   size_t bufSizePerBlob = metaOnly ? 0 : blobSize * 2;
@@ -556,17 +610,21 @@ CoTryTask<Dispatcher::OutputTable> handle(IEnv &ienv,
                    batchSize,          numTrees,    treeDepth,       verify,       ignoreErrors, timedMode,
                    skipUpdateAccessTs, metaOnly,    deadline,        timeout,      totalBytes,   totalOps,
                    totalErrors,        totalExists, totalOverwrites, totalRemoved, totalNotFound};
+  ctx.prefixChecker = checker.get();
 
   // 5. Launch worker coroutines (matching IOBench inline-lambda pattern).
   std::vector<folly::SemiFuture<folly::Unit>> workerFutures;
   std::vector<std::optional<Status>> workerErrors(coroutines);
   workerFutures.reserve(coroutines);
 
+  // Assign whole trees to prefix workers, including when the division is uneven.
+  const auto unitSize = prefixCheck ? treeDepth : 1u;
+  const auto units = numKeys / unitSize;
   for (uint32_t w = 0; w < coroutines; ++w) {
-    auto baseCount = numKeys / coroutines;
-    auto extra = numKeys % coroutines;
-    uint32_t myKeyStart = w * baseCount + std::min(w, extra);
-    uint32_t myKeyCount = baseCount + (w < extra ? 1 : 0);
+    auto baseCount = units / coroutines;
+    auto extra = units % coroutines;
+    uint32_t myKeyStart = (w * baseCount + std::min(w, extra)) * unitSize;
+    uint32_t myKeyCount = (baseCount + (w < extra ? 1 : 0)) * unitSize;
 
     folly::CPUThreadPoolExecutor *workerExecutor;
     if (bindNuma) {
@@ -744,15 +802,23 @@ CoTryTask<Dispatcher::OutputTable> handle(IEnv &ienv,
   cumRemoved += totalRemoved.load();
   cumNotFound += totalNotFound.load();
 
-  fmt::print(stdout,
-             "--- summary: {} ops, {} not_found, {} exists, {} overwrites, {} removed, {} errors, {} total bytes",
-             cumOps,
-             cumNotFound,
-             cumExists,
-             cumOverwrites,
-             cumRemoved,
-             cumErrors,
-             Size::around(cumBytes));
+  if (prefixCheck) {
+    fmt::print(stdout,
+               "--- prefix_check summary: {} paths, {} estimated contiguous blocks, {} errors",
+               cumOps,
+               ctx.estimatedPrefixBlocks.load(),
+               cumErrors);
+  } else {
+    fmt::print(stdout,
+               "--- summary: {} ops, {} not_found, {} exists, {} overwrites, {} removed, {} errors, {} total bytes",
+               cumOps,
+               cumNotFound,
+               cumExists,
+               cumOverwrites,
+               cumRemoved,
+               cumErrors,
+               Size::around(cumBytes));
+  }
   fmt::print(stdout, " ---\n");
   fflush(stdout);
 
