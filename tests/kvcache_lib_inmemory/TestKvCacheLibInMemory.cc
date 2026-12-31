@@ -415,6 +415,39 @@ TEST_F(KvCacheLibInMemoryTest, BatchOperations) {
   ASSERT_OK(rm[1]);
 }
 
+TEST_F(KvCacheLibInMemoryTest, BatchReadPreservesOrderAcrossMiss) {
+  BlobKey first{.key = toKey("first"), .root = toKey("r")};
+  BlobKey missing{.key = toKey("missing"), .root = toKey("r")};
+  BlobKey last{.key = toKey("last"), .root = toKey("r")};
+  std::vector<uint8_t> a(8, 0xAA), b(16, 0xBB);
+  std::vector<WriteRequest> writes = {
+      {.key = first, .buf = makeBuf(a.data(), a.size()), .dataLength = a.size()},
+      {.key = last, .buf = makeBuf(b.data(), b.size()), .dataLength = b.size()},
+  };
+  auto written = table_->write(writes, 0);
+  ASSERT_EQ(written.size(), 2u);
+  ASSERT_OK(written[0]);
+  ASSERT_OK(written[1]);
+
+  // The miss has a result slot but no copy task. The next hit must still populate slot 2.
+  std::vector<uint8_t> outA(a.size()), outMissing(16, 0xCC), outB(b.size());
+  std::vector<ReadRequest> reads = {
+      {.key = first, .buf = makeBuf(outA.data(), outA.size()), .dataLength = outA.size()},
+      {.key = missing, .buf = makeBuf(outMissing.data(), outMissing.size()), .dataLength = outMissing.size()},
+      {.key = last, .buf = makeBuf(outB.data(), outB.size()), .dataLength = outB.size()},
+  };
+  auto results = table_->read(reads, ReadOptions::withTimeout(0));
+  ASSERT_EQ(results.size(), 3u);
+  ASSERT_OK(results[0]);
+  ASSERT_ERROR(results[1], StorageClientCode::kChunkNotFound);
+  ASSERT_OK(results[2]);
+  EXPECT_EQ(results[0]->dataLength, a.size());
+  EXPECT_EQ(results[2]->dataLength, b.size());
+  EXPECT_EQ(outA, a);
+  EXPECT_EQ(outMissing, std::vector<uint8_t>(16, 0xCC));
+  EXPECT_EQ(outB, b);
+}
+
 TEST_F(KvCacheLibInMemoryTest, ParentKey) {
   BlobKey parent{.key = toKey("parent"), .root = toKey("root")};
   BlobKey child{.key = toKey("child"), .root = toKey("root")};
