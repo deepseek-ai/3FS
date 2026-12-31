@@ -487,6 +487,12 @@ class ReadIO : public IOBase {
   std::vector<ReadIO> splittedIOs;
   ReadFlags readFlags{};
   ReadQuorum *quorum = nullptr;  // optional sibling-read quorum, see ReadQuorum
+
+  /// Targets that returned a checksum mismatch for this read. selectRoutingTargetForOps does not
+  /// select them again.
+  std::vector<TargetId> mismatchedTargetIds;
+  /// Set by selectRoutingTargetForOps if the read could also have been sent to another target.
+  bool hasOtherTarget = false;
 };
 
 class WriteIO : public IOBase {

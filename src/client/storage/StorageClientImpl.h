@@ -1032,7 +1032,10 @@ CoTask<void> StorageClientImpl::sendOpsWithRetry(ClientRequestContext &requestCt
   if (ops.empty()) co_return;
 
   std::vector<Op *> pendingOps(begin(ops), end(ops));
-  for (auto &op : pendingOps) op->resetResult();
+  for (auto &op : pendingOps) {
+    op->resetResult();
+    if constexpr (std::is_same_v<Op, ReadIO>) op->mismatchedTargetIds.clear();
+  }
 
   while (!pendingOps.empty()) {
     requestTimeout = backoffRetry.getWaitTime();
@@ -1164,8 +1167,26 @@ CoTask<void> StorageClientImpl::sendOpsWithRetry(ClientRequestContext &requestCt
             abortedByQuorum = op->quorum && op->quorum->isSatisfied();
           }
 
-          if (abortedByQuorum || op->statusCode() == StorageClientCode::kRequestCanceled ||
-              (!options.retry_permanent_error() && op->hasPermanentError())) {
+          bool drop = abortedByQuorum || op->statusCode() == StorageClientCode::kRequestCanceled;
+          bool retryOtherTarget = false;
+          if constexpr (std::is_same_v<Op, ReadIO>) {
+            auto &mismatched = op->mismatchedTargetIds;
+            if (!drop && op->statusCode() == StorageClientCode::kChecksumMismatch) {
+              retryOtherTarget = op->hasOtherTarget;
+              if (retryOtherTarget) {
+                mismatched.push_back(op->routingTarget.targetInfo.targetId);
+                waitTime = 0_ms;
+              } else {
+                mismatched.clear();
+              }
+            } else if (!mismatched.empty() && op->statusCode() == StorageClientCode::kChunkNotFound) {
+              // Another target has the chunk, so the caller must not treat it as a hole.
+              op->setErrorCode(
+                  Status(StorageClientCode::kChecksumMismatch, "corrupt on one target, missing on another"));
+            }
+          }
+
+          if (drop || (!options.retry_permanent_error() && op->hasPermanentError() && !retryOtherTarget)) {
             op->releaseChannel(chanBatch);
           } else {
             remainingOps.push_back(op);
