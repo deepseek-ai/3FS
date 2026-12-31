@@ -1394,6 +1394,13 @@ if section_enabled read_hole_zerofill; then
     # The direct-IO zerofill mount reads punched chunks as zeros.
     python3 "${SCRIPT_DIR}/test_punch_hole.py" "${ZEROFILL_MOUNT2}/${ZEROFILL_DIR}/punch_hole" \
         --batch-chunks ${PUNCH_HOLE_BATCH_CHUNKS}
+    date && echo "### test admin checksum of a hole"
+    head -c 256K /dev/urandom > "${MOUNT1}/${ZEROFILL_DIR}/checksum_data"
+    truncate -s 256K "${MOUNT1}/${ZEROFILL_DIR}/checksum_hole"
+    # One file at a time, so the hole is read into the buffer that held the data.
+    ${ADMIN_CLI} checksum --md5 --fillZero --batch 1 \
+        "${ZEROFILL_DIR}/checksum_data" "${ZEROFILL_DIR}/checksum_hole" | tee "${LOG}/checksum-hole.log"
+    grep "checksum_hole.* $(head -c 256K /dev/zero | md5sum | cut -d ' ' -f 1)" "${LOG}/checksum-hole.log"
     fusermount3 -u "${ZEROFILL_MOUNT1}"
     fusermount3 -u "${ZEROFILL_MOUNT2}"
     ZEROFILL_MOUNTS=""
