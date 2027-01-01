@@ -917,6 +917,9 @@ CoTryTask<BatchReadRsp> StorageOperator::batchRead(const BatchReadReq &req, serd
         continue;
       }
       if (error.code() == StorageCode::kChecksumMismatch) {
+        if (BITFLAGS_CONTAIN(featureFlags, FeatureFlags::KEEP_ONLINE_ON_CHECKSUM_MISMATCH)) {
+          continue;
+        }
         checksumMismatchPaths.insert(path);
       }
       if (offlinePaths.insert(path).second) {

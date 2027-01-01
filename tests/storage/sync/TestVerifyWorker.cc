@@ -1,4 +1,5 @@
 #include <thread>
+#include <unistd.h>
 
 #include "chunk_engine/src/cxx.rs.h"
 #include "client/storage/TargetSelection.h"
@@ -108,6 +109,47 @@ TEST_F(TestVerifyWorker, OfflineCorruptedTarget) {
   ASSERT_TRUE(TargetMapHelper::checkLocalTargetState(middleServer, flat::LocalTargetState::OFFLINE));
 }
 
+TEST_F(TestVerifyWorker, KeepCorruptedTargetOnline) {
+  for (auto &server : storageServers_) {
+    ASSERT_OK(StorageServerHelper::components(*server).verifyWorker.stopAndJoin());
+  }
+
+  const ChunkId chunkId(1, 1);
+  std::vector<uint8_t> data(setupConfig_.chunk_size(), 0x5a);
+  ASSERT_OK(writeToChunk(firstChainId_, chunkId, data).lengthInfo);
+
+  // Corrupt the data of the middle replica on disk and keep its checksums.
+  auto &middleServer = *storageServers_[1];
+  auto targetResult = TargetMapHelper::targetMap(middleServer).getByChainId(VersionedChainId{firstChainId_}, true);
+  ASSERT_OK(targetResult);
+  auto target = *targetResult;
+  auto &engine = const_cast<chunk_engine::Engine &>(
+      *StorageTargetsHelper::storageTargets(middleServer).engines().at(target->storageTarget->diskIndex()));
+  std::string key(reinterpret_cast<const char *>(&target->prefixId), sizeof(target->prefixId));
+  key.append(chunkId.data());
+  std::string error;
+  const auto *rawChunk = engine.get_raw_chunk(ChunkEngine::toSlice(key), error);
+  ASSERT_TRUE(error.empty()) << error;
+  ASSERT_NE(rawChunk, nullptr);
+  auto releaseChunk = folly::makeGuard([&] { engine.release_raw_chunk(rawChunk); });
+  const auto fdAndOffset = rawChunk->fd_and_offset();
+  const uint8_t corruptedByte = data.front() ^ 0xff;
+  ASSERT_EQ(::pwrite(fdAndOffset.normal_fd, &corruptedByte, 1, fdAndOffset.offset), 1);
+
+  VerifyWorker::Job job;
+  job.type = VerifyWorker::JobType::Verify;
+  job.vChainId = target->vChainId;
+  auto config = serverConfigs_.front().verify_worker();
+  config.set_enable_fatal_log(false);
+  config.set_offline_corrupted_target(false);
+  ManualVerifyWorker worker(config, StorageServerHelper::components(*storageServers_.front()));
+  ASSERT_OK(folly::coro::blockingWait(worker.handleJob(job).scheduleOn(&requestExe_)));
+  ASSERT_OK(worker.stopAndJoin());
+
+  EXPECT_EQ(job.checksumMismatched, (std::vector<std::pair<ChunkId, size_t>>{{chunkId, 1}}));
+  EXPECT_TRUE(TargetMapHelper::checkLocalTargetState(middleServer, flat::LocalTargetState::UPTODATE));
+}
+
 TEST_F(TestVerifyWorker, OfflineDetectedCorruptionWithStoragePeerAuthentication) {
   for (size_t i = 0; i < serverConfigs_.size(); ++i) {
     auto &components = StorageServerHelper::components(*storageServers_[i]);
@@ -130,7 +172,6 @@ TEST_F(TestVerifyWorker, OfflineDetectedCorruptionWithStoragePeerAuthentication)
   ASSERT_FALSE((*targetResult)->offlineUponUserRequest);
 
   // Seed the completed checksum-check result to isolate VerifyWorker's remote management step.
-  // Actual read corruption offlines the disk locally before that RPC, as covered by the preceding test.
   VerifyWorker::Job job;
   job.type = VerifyWorker::JobType::Verify;
   job.vChainId = (*targetResult)->vChainId;
