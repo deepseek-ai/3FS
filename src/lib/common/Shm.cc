@@ -16,13 +16,13 @@ ShmBuf::ShmBuf(const Path &p, size_t sz, size_t bsz, int numa, meta::Uid u, int 
       pid(pr),
       ppid(pp),
       id(Uuid::random()),
-      useShmOpen(true),
+      useShmOpen(useShmOpen),
       owner_(true),
       numaNode_(numa),
-      memhs_((size + blockSize - 1) / blockSize),
-      memhBatons_((size + blockSize - 1) / blockSize) {
-  if (bsz < 0 || bsz > sz) {
-    throw std::invalid_argument(fmt::format("invalid block size {} total bytes {}", bsz, sz));
+      memhs_(sz ? (size + blockSize - 1) / blockSize : 0),
+      memhBatons_(sz ? (size + blockSize - 1) / blockSize : 0) {
+  if (sz == 0 || bsz > sz) {
+    throw std::runtime_error(fmt::format("invalid block size {} total bytes {}", bsz, sz));
   }
 
   mapBuf(useShmOpen);
@@ -42,10 +42,10 @@ ShmBuf::ShmBuf(const Path &p, off_t o, size_t sz, size_t bsz, Uuid u, bool useSh
       useShmOpen(useShmOpen),
       owner_(false),
       numaNode_(-1),
-      memhs_((size + blockSize - 1) / blockSize),
-      memhBatons_((size + blockSize - 1) / blockSize) {
-  if (bsz < 0 || bsz > sz) {
-    throw std::invalid_argument(fmt::format("invalid block size {} total bytes {}", bsz, sz));
+      memhs_(sz ? (size + blockSize - 1) / blockSize : 0),
+      memhBatons_(sz ? (size + blockSize - 1) / blockSize : 0) {
+  if (sz == 0 || bsz > sz) {
+    throw std::runtime_error(fmt::format("invalid block size {} total bytes {}", bsz, sz));
   }
 
   XLOGF(DBG, "this {} buf start {} off {}", (void *)this, (void *)bufStart, off);
@@ -130,6 +130,7 @@ CoTask<void> ShmBuf::registerForIO(folly::Executor::KeepAlive<> exec,
               blockSize,
               res.error().code(),
               res.error().message());
+        memhBatons_[i].post();
       } else {
         memhs_[i].store(std::make_shared<storage::client::IOBuffer>(std::move(*res)));
         recordMetrics();
@@ -151,7 +152,11 @@ void ShmBuf::unmapBuf() {
     munmap(bufStart, size);
 
     if (owner_) {
-      shm_unlink(path.c_str());
+      if (useShmOpen) {
+        shm_unlink(path.c_str());
+      } else {
+        unlink(path.c_str());
+      }
     }
 
     bufStart = nullptr;
