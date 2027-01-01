@@ -178,12 +178,14 @@ class GcUnknownTablesTest : public test::UnitTestFabric, public ::testing::Test 
   }
 
   GcChainSummary processChain(std::function<void(const GcWorkerEventTrace &)> traceLogCb = {},
-                              std::shared_ptr<const std::atomic<bool>> stopping = {}) {
+                              std::shared_ptr<const std::atomic<bool>> stopping = {},
+                              std::shared_ptr<std::vector<BlobChangeLog>> changes = {}) {
     GcContext context;
     context.nodeId = storageNodeIds_.front();
     context.traceLogCb = traceLogCb ? std::move(traceLogCb) : [](const GcWorkerEventTrace &) {};
     context.chainStatus = status_;
     context.stopping = std::move(stopping);
+    context.blobChangeLog = std::move(changes);
     context.currentWorkerGcTime = UtcClock::now();
     GcChainProcessor processor(*gcClient_, knownTables_, *locator_, config_, std::move(context));
     folly::coro::blockingWait(processor.processChain(firstChainId_, 1_MB));
@@ -462,7 +464,9 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   rule.set_capacity_ratio(0.0);
   ASSERT_TRUE(config_.set_gc_rules({rule}));
 
-  auto summary = processChain();
+  auto changes = std::make_shared<std::vector<BlobChangeLog>>();
+  std::vector<GcWorkerEventTrace> events;
+  auto summary = processChain([&](const auto &event) { events.push_back(event); }, {}, changes);
   ASSERT_TRUE(summary.lastError.empty());
   EXPECT_FALSE(summary.deleteBoostActive);
   EXPECT_EQ(summary.deleteBoostEvictSizeLimit, 0u);
@@ -477,6 +481,15 @@ TEST_F(GcUnknownTablesTest, EvictionSizeLimitKeepsUndeletedUnknownBlobsInTableSt
   auto stats = findTable(summary, "unknown");
   ASSERT_NE(stats, nullptr);
   // All three blobs violate the rule, but only one was actually removed.
+  std::erase_if(*changes, [](const auto &change) { return !change.isEviction; });
+  ASSERT_EQ(changes->size(), 1u);
+  const auto &evicted = changes->front();
+  EXPECT_EQ(evicted.table, "unknown");
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events.front().blobId, blobKeyToChunkId(makePhysicalKey("unknown", evicted.blobKey)));
+  EXPECT_EQ(evicted.size, 256u);
+  for (const auto &blob : remaining) EXPECT_NE(blob.key.key, evicted.blobKey);
+
   EXPECT_EQ(stats->blobCount, remaining.size());
   EXPECT_EQ(stats->totalSize, 512u);
   ASSERT_EQ(stats->blobCountBySize.size(), 1u);
