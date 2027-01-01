@@ -38,7 +38,7 @@ use utoipa::OpenApi as OpenApiTrait;
         license(name = "MIT"),
     ),
     tags(
-        (name = "Global", description = "Cluster list, health, disk alerts and this document."),
+        (name = "Global", description = "Cluster list, health, Prometheus metrics, disk alerts and this document."),
         (name = "Routing info", description = "The raw cached routing-info snapshot."),
         (name = "Nodes", description = "Nodes of a cluster and node detail."),
         (name = "Storages", description = "Storage nodes, disks and chunk-engine usage."),
