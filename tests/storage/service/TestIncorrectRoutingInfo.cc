@@ -616,6 +616,68 @@ TEST_F(TestIncorrectRoutingInfo, ChainVersionChangeWakesForwardRetry) {
   EXPECT_LT(SteadyClock::now() - started, std::chrono::seconds(5));
 }
 
+TEST_F(TestIncorrectRoutingInfo, ForwardReturnsLastErrorAfterRetryBudget) {
+  auto &head = StorageServerHelper::components(*storageServers_.front());
+  serverConfigs_.front().reliable_forwarding().set_retry_total_time(1_s);
+  // Leave the head behind, so that the successor rejects every attempt.
+  serverConfigs_.front().storage().set_follow_peer_chain_routing(false);
+  auto target = head.targetMap.getByChainId({firstChainId_, kInitChainVer()});
+  ASSERT_OK(target);
+  auto newer = nextChainRouting();
+  for (size_t i = 1; i < storageServers_.size(); ++i) {
+    ASSERT_OK(TargetMapHelper::targetMap(*storageServers_.at(i)).updateRouting(newer));
+  }
+
+  auto req = readLockRequest(kInitChainVer());
+  ServiceRequestContext ctx;
+  // Without this, debug builds abort when the budget is used up. No fault is injected.
+  ctx.debugFlags.injectRandomServerError = true;
+  CommitContext commit;
+  commit.isReadLock = true;
+  auto result = folly::coro::blockingWait(head.reliableForwarding.forwardWithRetry(ctx, req, *target, commit));
+  ASSERT_ERROR(result.lengthInfo, StorageClientCode::kRoutingVersionMismatch);
+}
+
+TEST_F(TestIncorrectRoutingInfo, ForwardDoesNotRetryChecksumMismatch) {
+  for (auto &config : serverConfigs_) {
+    config.reliable_forwarding().set_retry_total_time(20_s);
+    config.verify_worker().set_enable_verify(false);
+  }
+
+  // The tail has committed other data for the version that the write gets.
+  auto other = inlineWriteRequest(kInitChainVer(), ChunkId{16, 1});
+  UpdateReq update{.payload = other.payload, .tag = other.tag, .featureFlags = other.featureFlags};
+  update.payload.updateVer = ChunkVer{1};
+  update.payload.inlinebuf.data.assign(update.payload.length, 0xCD);
+  auto &head = StorageServerHelper::components(*storageServers_.front());
+  auto address = storageServers_.back()->groups().front()->addressList().front();
+  auto updated = folly::coro::blockingWait(head.messenger.update(address, update));
+  ASSERT_OK(updated);
+  ASSERT_OK(updated->result.lengthInfo);
+
+  auto write = inlineWriteRequest(kInitChainVer(), other.payload.key.chunkId);
+  // Without this, debug builds abort on the mismatch. No fault is injected.
+  write.debugFlags.injectRandomServerError = true;
+  StorageService service(head.storageOperator);
+  serde::MessagePacket<> packet;
+  serde::CallContext::ServiceWrapper wrapper;
+  serde::CallContext ctx(packet, nullptr, wrapper);
+  auto started = SteadyClock::now();
+  auto rsp = folly::coro::blockingWait(service.write(ctx, write));
+  ASSERT_OK(rsp);
+  ASSERT_ERROR(rsp->result.lengthInfo, StorageClientCode::kChecksumMismatch);
+  EXPECT_LT(SteadyClock::now() - started, std::chrono::seconds(5));
+
+  // The version stays pending on the replicas before the tail.
+  for (size_t i = 0; i + 1 < storageServers_.size(); ++i) {
+    auto target = TargetMapHelper::targetMap(*storageServers_.at(i)).getByChainId({firstChainId_, kInitChainVer()});
+    ASSERT_OK(target);
+    auto pending = (*target)->storageTarget->uncommitted();
+    ASSERT_OK(pending);
+    EXPECT_EQ(*pending, std::vector<ChunkId>{write.payload.key.chunkId});
+  }
+}
+
 TEST_F(TestIncorrectRoutingInfo, ForwardFollowsChainRoutingFromSuccessor) {
   auto &head = StorageServerHelper::components(*storageServers_.front());
   auto &config = serverConfigs_.front().reliable_forwarding();

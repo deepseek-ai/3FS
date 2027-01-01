@@ -98,18 +98,29 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
   ExponentialBackoffRetry retry(config_.retry_first_wait().asMs(),
                                 config_.retry_max_wait().asMs(),
                                 config_.retry_total_time().asMs());
-  std::optional<IOResult> lastAdmissionRejection;
+  std::optional<IOResult> lastError;
   for (uint32_t retryCount = 0; !stopped_; ++retryCount) {
     auto waitTime = retry.getWaitTime();
-    if (waitTime.count() == 0 && lastAdmissionRejection) {
-      recordGuard.reportWithCode(findBatchError(*lastAdmissionRejection)->code());
-      co_return std::move(*lastAdmissionRejection);
-    }
-
     auto targetResult = refreshTarget();
     if (UNLIKELY(targetResult.hasError())) {
       recordGuard.reportWithCode(targetResult.error().code());
       co_return list_make_error(req.payload, makeError(std::move(targetResult.error())));
+    }
+
+    // The retry budget is exhausted. Another attempt would only replace the last error with a timeout. A target that has
+    // lost its successor goes on: forward() returns without sending.
+    if (waitTime.count() == 0 && lastError && target->successor) {
+      const auto code = findBatchError(*lastError)->code();
+      XLOGF_IF(DFATAL,
+               !isForwardingAdmissionRejection(code, req.options.fromResyncWorker) &&
+                   !requestCtx.debugFlags.faultInjectionEnabled(),
+               "forwarding timeout with error, req {}, target {}, result {}, elapsed {}",
+               req,
+               *target,
+               *lastError,
+               (RelativeTime::now() - startTime).asMs());
+      recordGuard.reportWithCode(code);
+      co_return std::move(*lastError);
     }
 
     const auto forwardedChain = target->vChainId;
@@ -143,6 +154,12 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
       co_return ioResult;
     }
 
+    if (code == StorageClientCode::kChecksumMismatch) {
+      // Two replicas have different data for this version. Sending the update again does not change that.
+      recordGuard.reportWithCode(code);
+      co_return ioResult;
+    }
+
     if (shouldDiscardWrites(code)) {
       auto msg = fmt::format("successor rejected batch, req {}, target {}, result {}, elapsed {}",
                              req,
@@ -159,21 +176,8 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
     }
 
     // A replica that already persisted the update retries in place within its forwarding budget.
-    // An admission rejection can be returned as-is when that budget expires.
     if (!admissionRejected) {
       components_.refreshRoutingInfoFlag.fetch_add(1, std::memory_order_acq_rel);
-    }
-
-    if (waitTime.count() == 0) {
-      XLOGF_IF(DFATAL,
-               !admissionRejected && !requestCtx.debugFlags.faultInjectionEnabled(),
-               "forwarding timeout with error, req {}, target {}, result {}, elapsed {}",
-               req,
-               *target,
-               ioResult,
-               (RelativeTime::now() - startTime).asMs());
-      recordGuard.reportWithCode(code);
-      co_return ioResult;
     }
 
     const auto checkInterval = config_.retry_first_wait().asMs();
@@ -187,11 +191,7 @@ CoTask<IOResult> ReliableForwarding::forwardWithRetry(ServiceRequestContext &req
              ioResult,
              delay,
              (RelativeTime::now() - startTime).asMs());
-    if (admissionRejected) {
-      lastAdmissionRejection = std::move(ioResult);
-    } else {
-      lastAdmissionRejection.reset();
-    }
+    lastError = std::move(ioResult);
     const auto deadline = SteadyClock::now() + delay;
     for (auto now = SteadyClock::now(); now < deadline && !stopped_; now = SteadyClock::now()) {
       auto current = refreshTarget();
