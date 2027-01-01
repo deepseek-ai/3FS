@@ -1,5 +1,6 @@
 import pickle
 
+import psutil
 import pytest
 
 from src.model.placement.cli import build_parser
@@ -34,6 +35,14 @@ def test_solver_default_and_help():
     assert name in pyomo
   for name in HEURISTIC_SOLVERS:
     assert name in heuristics and name not in pyomo
+
+
+@pytest.mark.parametrize("physical_cores, expected", [(None, 1), (1, 1), (8, 4)])
+def test_solver_threads_default(monkeypatch, physical_cores, expected):
+  monkeypatch.setattr(psutil, "cpu_count", lambda logical: physical_cores)
+  parser = build_parser()
+  assert parser.parse_args(BASE_ARGS).solver_threads == expected
+  assert parser.parse_args([*BASE_ARGS, "--solver_threads", "3"]).solver_threads == 3
 
 
 @pytest.mark.parametrize("options, message", [
