@@ -28,6 +28,7 @@
 #include "common/utils/SemaphoreGuard.h"
 #include "common/utils/StringUtils.h"
 #include "fbs/storage/Common.h"
+#include "gdr/CudaContext.h"
 
 namespace hf3fs::storage::client {
 
@@ -514,12 +515,12 @@ static hf3fs::storage::BatchReadReq buildReadRequest(const ClientRequestContext 
     net::RDMARemoteBuf rdmabuf;
 
     op->requestId = requestId;
-    op->inlineXmit = op->buffer == nullptr || inlineSmallPayload;
+    op->inlineXmit = op->canInline(inlineSmallPayload);
 
     if (op->inlineXmit) {
       numInlineXmitOps++;
     } else {
-      size_t offset = op->data - op->buffer->data();
+      size_t offset = op->buffer->offsetOf(op->data);
       rdmabuf = op->buffer->toRemoteBuf(offset, op->length);
     }
 
@@ -717,7 +718,8 @@ template <typename Req, typename Rsp, auto Method>
 CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenger,
                                                       ClientRequestContext &requestCtx,
                                                       const hf3fs::flat::NodeInfo &nodeInfo,
-                                                      const Req &request) {
+                                                      const Req &request,
+                                                      net::RDMAAffinity affinity) {
   auto [xmitTypeTagSet, xmitType] = [&]() -> std::pair<const monitor::TagSet &, XmitType> {
     if constexpr (requires { request.featureFlags; }) {
       if (BITFLAGS_CONTAIN(request.featureFlags, hf3fs::storage::FeatureFlags::RDMAXMIT_ONLY))
@@ -751,6 +753,16 @@ CoTryTask<Rsp> StorageClientImpl::callMessengerMethod(StorageMessenger &messenge
 
   // All addresses of this node: the net layer picks a healthy one and fails over.
   auto address = messenger.selectAddresses(nodeInfo);
+  if (UNLIKELY(affinity.required)) {
+    if (!affinity.allowed) co_return makeError(StorageClientCode::kInvalidArg, "no common HCA for atomic operation");
+    if constexpr (requires { request.featureFlags; }) {
+      if (BITFLAGS_CONTAIN(request.featureFlags, FeatureFlags::BYPASS_RDMAXMIT) ||
+          BITFLAGS_CONTAIN(request.featureFlags, FeatureFlags::BYPASS_DISKIO)) {
+        co_return makeError(StorageClientCode::kInvalidArg, "GDR does not support bypassing IO");
+      }
+    }
+    address.affinity = affinity;
+  }
   if (UNLIKELY(address.empty())) {
     XLOGF(DBG1, "No RDMA interface found on node: {:?}", nodeInfo);
     co_return makeError(StorageClientCode::kNoRDMAInterface);
@@ -858,19 +870,26 @@ std::vector<std::vector<Op *>> buildBatchesFromOps(ClientRequestContext &request
                                                    StorageClient::BatchPackingMode packingMode,
                                                    const bool groupByChain = false,
                                                    const bool uniqueChunkIdsPerBatch = false) {
-  using GroupKey = std::pair<NodeId, ChainId>;
+  struct GroupKey {
+    NodeId node;
+    ChainId chain;
+    net::RDMAAffinity affinity;
+    bool operator==(const GroupKey &) const = default;
+  };
   struct GroupKeyHash {
-    size_t operator()(const GroupKey &key) const { return folly::hash::hash_combine(key.first, key.second); }
+    size_t operator()(const GroupKey &key) const {
+      return folly::hash::hash_combine(key.node, key.chain, key.affinity.key());
+    }
   };
 
-  // Use a composite key of (NodeId, ChainId) when groupByChain is true,
-  // otherwise use (NodeId, ChainId(0)) to group by node only.
   std::unordered_map<GroupKey, std::vector<Op *>, GroupKeyHash> groupedOps;
 
   for (auto op : ops) {
     auto nodeId = op->routingTarget.targetInfo.nodeId;
     auto chainId = groupByChain ? ChainId(op->routingTarget.chainId) : ChainId(0);
-    groupedOps[{nodeId, chainId}].push_back(op);
+    net::RDMAAffinity affinity;
+    if constexpr (requires { op->affinity(); }) affinity = op->affinity();
+    groupedOps[{nodeId, chainId, affinity}].push_back(op);
   }
 
   static auto calcAvgSize = [](size_t total, size_t max) {
@@ -972,7 +991,7 @@ std::vector<std::vector<Op *>> buildBatchesFromOps(ClientRequestContext &request
         numBatches++;
       }
 
-      const auto &nodeId = groupKey.first;
+      const auto &nodeId = groupKey.node;
       numBatchesPerNode[nodeId] += numBatches;
     }
   }
@@ -1150,6 +1169,15 @@ static void completeBatchRequest(ClientRequestContext &requestCtx,
                   inlineTxBytes);
 }
 
+template <typename Op>
+static net::RDMAAffinity batchAffinity(const std::vector<Op *> &ops) {
+  net::RDMAAffinity affinity;
+  if constexpr (requires(Op &op) { op.affinity(); }) {
+    for (auto op : ops) affinity = affinity & op->affinity();
+  }
+  return affinity;
+}
+
 template <OpType Op, typename BatchReq, typename BatchRsp, auto Method>
 CoTryTask<BatchRsp> StorageClientImpl::sendBatchRequest(StorageMessenger &messenger,
                                                         ClientRequestContext &requestCtx,
@@ -1167,7 +1195,11 @@ CoTryTask<BatchRsp> StorageClientImpl::sendBatchRequest(StorageMessenger &messen
   }
 
   auto startTime = hf3fs::SteadyClock::now();
-  auto response = co_await callMessengerMethod<BatchReq, BatchRsp, Method>(messenger, requestCtx, *nodeInfo, batchReq);
+  auto response = co_await callMessengerMethod<BatchReq, BatchRsp, Method>(messenger,
+                                                                           requestCtx,
+                                                                           *nodeInfo,
+                                                                           batchReq,
+                                                                           batchAffinity(ops));
 
   if (!response) {
     XLOGF(ERR,
@@ -1679,7 +1711,16 @@ CoTask<bool> StorageClientImpl::submitReadBatch(ClientRequestContext &requestCtx
                          options.verifyChecksum() ? config_.chunk_checksum_type() : ChecksumType::NONE,
                          flags,
                          requestCtx.enableBatchReadRDMAPull,
-                         config_.max_inline_read_bytes()};
+                         config_.max_inline_read_bytes(),
+                         ops.front()->affinity()};
+  if (params.affinity.required) {
+    params.inlineReadBytes = 0;
+    if (!params.affinity.allowed ||
+        (params.checksum != ChecksumType::NONE && params.checksum != ChecksumType::CRC32C)) {
+      setErrorCodeOfOps(ops, Status(StorageClientCode::kInvalidArg, "unsupported GDR affinity or checksum"));
+      co_return false;
+    }
+  }
   const size_t bytes =
       std::accumulate(ops.begin(), ops.end(), size_t{0}, [](size_t sum, auto op) { return sum + op->dataLen(); });
   const bool bypass = std::all_of(reads.begin(), reads.end(), [](auto read) { return read->inlineOnly(); }) ||
@@ -1748,6 +1789,42 @@ CoTask<void> StorageClientImpl::sendPendingReadBatch(ClientRequestContext &reque
   batch->done.post();
 }
 
+// Push and explicit Pull converge here after transport completion/reclamation.
+// Include failed reads in the visibility fence: DMA may already have started.
+static void finishCudaReads(const std::vector<ReadIO *> &reads, ChecksumType checksum, bool injectError) {
+  std::unordered_map<net::CudaContext *, std::vector<ReadIO *>> groups;
+  for (auto *io : reads) {
+    if (auto ctx = io->cuda()) groups[ctx].push_back(io);
+  }
+  for (auto &[ctx, group] : groups) {
+    if (auto flushed = ctx->flushWrites(); !flushed) {
+      setErrorCodeOfOps(group, flushed.error());
+      continue;
+    }
+    std::vector<net::RDMABuf> ranges;
+    for (auto *io : group) {
+      if (!io->success()) continue;
+      if (checksum != ChecksumType::NONE && io->resultLen()) {
+        ranges.push_back(io->rdmabuf(io->resultLen()));
+      }
+    }
+    if (ranges.empty()) continue;
+    auto crcs = ctx->checksums(ranges);
+    size_t i = 0;
+    for (auto *io : group) {
+      if (!io->success() || !io->resultLen()) continue;
+      if (!crcs) {
+        io->setErrorCode(crcs.error());
+      } else {
+        const ChecksumInfo actual{ChecksumType::CRC32C, (*crcs)[i++]};
+        if (FAULT_INJECTION_POINT(injectError, true, actual != io->result.checksum)) {
+          io->setErrorCode(Status(StorageClientCode::kChecksumMismatch, "GPU read checksum mismatch"));
+        }
+      }
+    }
+  }
+}
+
 CoTask<bool> StorageClientImpl::sendReadBatch(ClientRequestContext &requestCtx,
                                               NodeId nodeId,
                                               const std::vector<ReadIO *> &batchIOs,
@@ -1809,26 +1886,34 @@ CoTask<bool> StorageClientImpl::sendReadBatch(ClientRequestContext &requestCtx,
   if (pullTicket && pullTicket->request().valid()) {
     co_await pullTicket->cancelAndTakeOwned(config_.net_client().rdma_pull().reclaim_timeout());
   }
-  auto response = std::move(sent).value();
-
-  for (auto readIO : batchIOs) {
-    if (readIO->result.lengthInfo && *readIO->result.lengthInfo > 0) {
-      if (readIO->inlineXmit && readIO->data != nullptr) {
-        readIO->setData(&readIO->result.allocatedBuf.data[0], readIO->result.allocatedBuf.data.size());
-      }
+  // Inline payloads always target CPU buffers. Reject short or inconsistent
+  // responses before copying or hashing any bytes outside their view.
+  bool gpuWork = params.affinity.required && params.checksum != ChecksumType::NONE;
+  for (auto *io : batchIOs) {
+    if (params.affinity.required && !gpuWork && io->cuda()) gpuWork = io->cuda()->needsFlush();
+    if (!io->success()) continue;
+    auto &payload = io->result.allocatedBuf.data;
+    if (io->resultLen() > io->length || (io->quorum && io->resultLen() != io->length) ||
+        (io->inlineXmit && payload.size() != io->resultLen()) || (!payload.empty() && io->cuda())) {
+      io->setErrorCode(Status(StorageClientCode::kProtocolMismatch, "invalid read length"));
+    } else if (io->inlineXmit && io->data && io->resultLen()) {
+      io->setData(payload.data(), payload.size());
     }
   }
 
-  if (params.checksum != ChecksumType::NONE) {
-    co_await maybeOffloadToBgPool(requestCtx.clientConfig.offload_checksum_computation(), [&]() {
-      for (auto readIO : batchIOs) {
-        if (readIO->result.lengthInfo && *readIO->result.lengthInfo > 0)
-          readIO->verifyChecksum(requestCtx.debugFlags.injectClientError());
+  if (gpuWork || params.checksum != ChecksumType::NONE) {
+    auto finish = [&] {
+      auto injectError = requestCtx.debugFlags.injectClientError();
+      if (gpuWork) finishCudaReads(batchIOs, params.checksum, injectError);
+      if (params.checksum == ChecksumType::NONE) return;
+      for (auto *io : batchIOs) {
+        if (!io->cuda() && io->resultLen()) io->verifyChecksum(injectError);
       }
-    });
+    };
+    bool offload = gpuWork || requestCtx.clientConfig.offload_checksum_computation();
+    co_await folly::coro::co_withCancellation(folly::CancellationToken{}, maybeOffloadToBgPool(offload, finish));
   }
-
-  co_return bool(response);
+  co_return bool(std::move(sent).value());
 }
 
 // read operation
@@ -2020,7 +2105,7 @@ static void selectWriteBatchTransmission(const ClientRequestContext &requestCtx,
   const auto maxInlineWriteBytes = requestCtx.clientConfig.max_inline_write_bytes();
   const bool inlineSmallPayload = maxInlineWriteBytes > 0 && maxInlineWriteBytes >= requestedBytes;
   for (auto op : ops) {
-    op->inlineXmit = op->buffer == nullptr || inlineSmallPayload;
+    op->inlineXmit = op->canInline(inlineSmallPayload);
   }
 }
 
@@ -2046,7 +2131,12 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
   bytes_per_request.addSample(writeIO->length, requestCtx.requestTagSet);
   ops_per_request.addSample(1, requestCtx.requestTagSet);
 
-  if (options.verifyChecksum()) {
+  if (options.verifyChecksum() && writeIO->cuda()) {
+    if (writeIO->checksum.type != ChecksumType::CRC32C || config_.chunk_checksum_type() != ChecksumType::CRC32C) {
+      writeIO->setErrorCode(Status(StorageClientCode::kInvalidArg, "CUDA write requires a precomputed CRC32C"));
+      co_return makeError(writeIO->status());
+    }
+  } else if (options.verifyChecksum()) {
     co_await maybeOffloadToBgPool(requestCtx.clientConfig.offload_checksum_computation(), [&]() {
       writeIO->computeChecksum(config_.chunk_checksum_type(), requestCtx.debugFlags.injectClientError());
     });
@@ -2068,7 +2158,7 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
     inlinebuf = UInt8Vector(writeIO->data, writeIO->length);
     BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::INLINEXMIT_ONLY);
   } else {
-    size_t offset = writeIO->data - writeIO->buffer->data();
+    size_t offset = writeIO->buffer->offsetOf(writeIO->data);
     rdmabuf = writeIO->buffer->toRemoteBuf(offset, writeIO->length);
     BITFLAGS_SET(featureFlags, hf3fs::storage::FeatureFlags::RDMAXMIT_ONLY);
   }
@@ -2092,7 +2182,8 @@ CoTryTask<void> StorageClientImpl::sendWriteRequest(ClientRequestContext &reques
       co_await callMessengerMethod<WriteReq, WriteRsp, &StorageMessenger::write>(getStorageMessengerForUpdates(),
                                                                                  requestCtx,
                                                                                  nodeInfo,
-                                                                                 request);
+                                                                                 request,
+                                                                                 writeIO->affinity());
 
   if (!response) {
     XLOGF(ERR,
@@ -2138,7 +2229,7 @@ typename hf3fs::storage::WriteReq buildBatchRequest(const ClientRequestContext &
         inlinebuf = UInt8Vector(op->data, op->length);
         numInlineXmitOps++;
       } else {
-        size_t offset = op->data - op->buffer->data();
+        size_t offset = op->buffer->offsetOf(op->data);
         rdmabuf = op->buffer->toRemoteBuf(offset, op->length);
       }
     } else {
@@ -2211,7 +2302,8 @@ CoTryTask<WriteRsp> StorageClientImpl::sendBatchRequest<UpdateOp, WriteReq, Writ
   auto response = co_await callMessengerMethod<WriteReq, WriteRsp, &StorageMessenger::write>(messenger,
                                                                                              requestCtx,
                                                                                              *nodeInfo,
-                                                                                             batchReq);
+                                                                                             batchReq,
+                                                                                             batchAffinity(ops));
 
   if (!response) {
     XLOGF(ERR,
@@ -3814,6 +3906,10 @@ CoTryTask<void> StorageClientImpl::batchMultiUpdateWithRetry(ClientRequestContex
   std::vector<MultiUpdateIO *> validMultiUpdates;
 
   for (auto multiUpdate : multiUpdates) {
+    if (!multiUpdate->affinity().allowed) {
+      multiUpdate->setErrorCode(Status(StorageClientCode::kInvalidArg, "no common HCA for multiUpdate"));
+      continue;
+    }
     std::unordered_set<ChunkId> uniqueChunks;
 
     for (const auto &io : multiUpdate->ios) {
@@ -3916,14 +4012,26 @@ CoTryTask<void> StorageClientImpl::batchMultiUpdateWithoutRetry(ClientRequestCon
 
     // compute checksums before building the batch request
     if (options.verifyChecksum()) {
-      co_await maybeOffloadToBgPool(requestCtx.clientConfig.offload_checksum_computation(), [&]() {
-        for (auto op : updateOps) {
-          if (op->updateType == UpdateType::WRITE && op->checksum.type != config_.chunk_checksum_type()) {
-            XLOGF_IF(FATAL, op->checksum.type != ChecksumType::NONE, "BUG");
-            op->computeChecksum(config_.chunk_checksum_type(), requestCtx.debugFlags.injectClientError());
-          }
+      const auto type = config_.chunk_checksum_type();
+      bool compute = false;
+      for (auto op : updateOps) {
+        if (op->cuda() && (type != ChecksumType::CRC32C || op->checksum.type != type)) {
+          setErrorCodeOfOps(multiUpdates,
+                            Status(StorageClientCode::kInvalidArg, "CUDA update requires a precomputed CRC32C"));
+          co_return false;
         }
-      });
+        compute |= op->updateType == UpdateType::WRITE && op->checksum.type != type;
+      }
+      if (compute) {
+        co_await maybeOffloadToBgPool(requestCtx.clientConfig.offload_checksum_computation(), [&]() {
+          for (auto op : updateOps) {
+            if (op->updateType == UpdateType::WRITE && op->checksum.type != type) {
+              XLOGF_IF(FATAL, op->checksum.type != ChecksumType::NONE, "BUG");
+              op->computeChecksum(type, requestCtx.debugFlags.injectClientError());
+            }
+          }
+        });
+      }
     }
 
     // Routing may have changed while waiting for admission or checksum computation.

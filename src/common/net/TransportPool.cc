@@ -864,6 +864,9 @@ CoTryTask<TransportPtr> ConnectionManager::acquire(AddressList addrs, IOWorker &
   if (std::all_of(addrs.begin(), addrs.end(), [](Address addr) { return addr.isRDMA(); })) {
     co_return co_await acquireEndpoint(std::move(addrs), ioWorker, timeout);
   }
+  if (UNLIKELY(addrs.affinity.required)) {
+    co_return makeError(StatusCode::kInvalidArg, "RDMA affinity requires an RDMA-only endpoint");
+  }
   if (LIKELY(addrs.size() == 1)) {
     // Single-address endpoints do not need address failover.
     co_return co_await acquire(addrs.front(), ioWorker, timeout);
@@ -1385,7 +1388,11 @@ CoTryTask<TransportPtr> ConnectionManager::connectLocalPorts(const AddressList &
            std::ranges::find(timedOutNics, nic) != timedOutNics.end();
   };
   auto description = fmt::format("RDMA connection to {}", endpoint);
-  auto select = [&] { return query->selectDevices(description, base, slot, 2, suppressed, {}, failedHandshakes); };
+  RDMAPathPreference preference;
+  preference.affinity = endpoint.affinity;
+  auto select = [&] {
+    return query->selectDevices(description, base, slot, 2, suppressed, preference, failedHandshakes);
+  };
   auto matches = select();
   if (matches && !timedOutNics.empty() && (matches->empty() || suppressed(matches->front().remoteNicId()))) {
     timedOutNics.clear();
@@ -1504,7 +1511,7 @@ CoTryTask<TransportPtr> ConnectionManager::connectLocalPorts(const AddressList &
     // the failed handshakes when this wave uses all of the time.
     auto excluded = failedHandshakes;
     excluded.insert(excluded.end(), firstWave.begin(), firstWave.end());
-    auto alternate = query->selectDevices(description, base, slot, 2, suppressed, {}, excluded);
+    auto alternate = query->selectDevices(description, base, slot, 2, suppressed, preference, excluded);
     if (alternate && !alternate->empty()) {
       co_await connectMatches(std::move(*alternate));
     }

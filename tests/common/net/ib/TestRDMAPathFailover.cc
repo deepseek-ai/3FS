@@ -126,6 +126,33 @@ class TestPathAwareSelect : public SetupIB {
   }
 };
 
+TEST(TestPathHealth, PoolIdentityIncludesAffinityButNegotiationDoesNot) {
+  AddressList host{Address(0x7f000001, 8000, Address::RDMA)};
+  auto gpu0 = host;
+  auto gpu1 = host;
+  gpu0.affinity = {3, 1};
+  gpu1.affinity = {3, 2};
+  std::unordered_set<AddressList> endpoints{host, gpu0, gpu1};
+  EXPECT_EQ(endpoints.size(), 3);
+  EXPECT_EQ(host.tcp(), gpu0.tcp());
+  EXPECT_EQ(host.tcp(), gpu1.tcp());
+  EXPECT_NE(IBSocketRuntime::slotKey(gpu0, 1), IBSocketRuntime::slotKey(gpu1, 1));
+}
+
+TEST_F(TestPathAwareSelect, NeverFallbackToUnregisteredDevice) {
+  IBQueryRsp rsp{{genDevice(0, "mock_a", localLinkLayer())}};
+  RDMAPathPreference preference;
+  preference.affinity = {0, 0};
+  EXPECT_FALSE(rsp.selectDevices("none", 0, 0, 2, {}, preference));
+  for (const auto &device : IBDevice::all()) {
+    auto bit = RDMAAffinity::bit(device->id());
+    preference.affinity = {bit, bit};
+    auto matches = rsp.selectDevices("one", 0, 1, 2, [](auto) { return true; }, preference);
+    if (!matches) continue;  // Link layer or zone mismatch.
+    for (const auto &match : *matches) EXPECT_EQ(match.localDev->id(), device->id());
+  }
+}
+
 TEST_F(TestPathAwareSelect, SlotStriping) {
   auto ll = localLinkLayer();
   ASSERT_TRUE(ll == IBV_LINK_LAYER_INFINIBAND || ll == IBV_LINK_LAYER_ETHERNET);

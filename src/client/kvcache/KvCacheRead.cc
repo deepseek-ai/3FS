@@ -8,6 +8,7 @@
 
 #include "client/kvcache/KvCacheBlobMeta.h"
 #include "client/kvcache/KvCacheClient.h"
+#include "client/kvcache/KvCacheFragments.h"
 #include "client/kvcache/KvCacheKey.h"
 #include "client/kvcache/Metrics.h"
 #include "client/storage/blob/Blob.h"
@@ -89,69 +90,56 @@ Result<std::vector<uint32_t>> selectFragmentsToRead(const flat::RoutingInfo &rou
   return selectedIndices;
 }
 
-/// Select k fragments from matchedIndices (preferring data fragments), then EC-decode
-/// any missing data fragments into buffer. Returns error on decode failure.
-Result<Void> selectAndDecodeFragments(const std::vector<uint32_t> &matchedIndices,
-                                      uint8_t k,
-                                      uint32_t fragmentLen,
-                                      erasure_coding::IsalErasureCodeHelper &ecHelper,
-                                      net::RDMABuf buffer,
-                                      const ChunkId &blobId,
-                                      flat::ChainId chainId) {
-  std::vector<uint32_t> selected;
-  selected.reserve(k);
+// Use all available data fragments first. ISA-L and CUDA consume the same
+// ordered input indices and produce the same missing systematic rows.
+Result<Void> decodeFragments(const std::vector<uint32_t> &matched,
+                             erasure_coding::IsalErasureCodeHelper &helper,
+                             detail::ECBuffer &layout,
+                             std::span<std::optional<ChecksumInfo>> checksums) {
+  const auto k = helper.k();
+  std::vector<uint32_t> selected, missing;
+  for (uint32_t i = 0; i < k; ++i) {
+    (std::ranges::find(matched, i) == matched.end() ? missing : selected).push_back(i);
+  }
+  if (missing.empty()) return Void{};
+  for (auto i : matched) {
+    if (i >= k && selected.size() < k) selected.push_back(i);
+  }
+  if (selected.size() != k) return makeError(StorageClientCode::kServerError, "insufficient EC inputs");
 
-  for (auto idx : matchedIndices) {
-    if (idx < k && selected.size() < k) {
-      selected.push_back(idx);
+  if (auto cuda = layout.data.cuda()) {
+    auto matrix = helper.decodeMatrix(selected);
+    RETURN_ON_ERROR(matrix);
+    std::vector<net::RDMABuf> inputs, outputs;
+    std::vector<uint8_t> coefficients;
+    for (auto i : selected) inputs.push_back(layout.fragment(i));
+    for (auto i : missing) {
+      outputs.push_back(layout.fragment(i));
+      auto row = matrix->data() + i * k;
+      coefficients.insert(coefficients.end(), row, row + k);
+    }
+    RETURN_ON_ERROR(cuda->transform(inputs, outputs, coefficients));
+    if (!checksums.empty()) {
+      auto crcs = cuda->checksums(outputs);
+      RETURN_ON_ERROR(crcs);
+      for (size_t i = 0; i < missing.size(); ++i) {
+        checksums[missing[i]] = ChecksumInfo{ChecksumType::CRC32C, (*crcs)[i]};
+      }
+    }
+  } else {
+    const uint8_t *inputs[256];
+    for (size_t i = 0; i < k; ++i) inputs[i] = layout.data.ptr() + size_t(selected[i]) * layout.fragmentLen;
+    for (auto idx : missing) {
+      RETURN_ON_ERROR(helper.reconstruct(idx,
+                                         inputs,
+                                         selected.data(),
+                                         k,
+                                         layout.fragmentLen,
+                                         layout.data.ptr() + size_t(idx) * layout.fragmentLen));
     }
   }
-  for (auto idx : matchedIndices) {
-    if (idx >= k && selected.size() < k) {
-      selected.push_back(idx);
-    }
-  }
-
-  bool allDataFragments = std::all_of(selected.begin(), selected.end(), [k](uint32_t idx) { return idx < k; });
-  if (allDataFragments) {
-    return Void{};
-  }
-
-  // Some selected fragments are parity — need EC decode for missing data fragments.
-  const uint8_t *fragmentPtrs[256];
-  uint32_t fragmentIndices[256];
-  for (size_t i = 0; i < selected.size(); i++) {
-    fragmentPtrs[i] = buffer.ptr() + selected[i] * fragmentLen;
-    fragmentIndices[i] = selected[i];
-  }
-
-  uint64_t decodedBytes = 0;
-  for (uint32_t dataIdx = 0; dataIdx < k; dataIdx++) {
-    bool isSelected = std::any_of(selected.begin(), selected.end(), [dataIdx](auto idx) { return idx == dataIdx; });
-    if (isSelected) {
-      continue;
-    }
-
-    auto reconstructResult = ecHelper.reconstruct(dataIdx,
-                                                  fragmentPtrs,
-                                                  fragmentIndices,
-                                                  selected.size(),
-                                                  fragmentLen,
-                                                  buffer.ptr() + dataIdx * fragmentLen);
-    if (!reconstructResult) {
-      XLOGF(ERR,
-            "EC blob {}@{} reconstruct data fragment {} failed: {}",
-            blobId,
-            chainId,
-            dataIdx,
-            reconstructResult.error());
-      return makeError(StorageClientCode::kServerError, "EC reconstruct failed");
-    }
-    decodedBytes += fragmentLen;
-  }
-
   num_ec_decoded.addSample(1);
-  num_ec_decoded_bytes.addSample(decodedBytes);
+  num_ec_decoded_bytes.addSample(missing.size() * layout.fragmentLen);
   return Void{};
 }
 
@@ -168,14 +156,16 @@ Result<Void> verifyECDataChecksum(uint32_t fragmentLen,
   auto k = static_cast<uint8_t>(dataFragIOCrcs.size());
   ChecksumInfo combined{ChecksumType::CRC32C, 0};
   for (uint8_t dataIdx = 0; dataIdx < k; dataIdx++) {
+    if (buffer.isCuda() && !dataFragIOCrcs[dataIdx]) {
+      return makeError(StorageClientCode::kChecksumMismatch, "missing verified CUDA fragment checksum");
+    }
     auto fragCrc = dataFragIOCrcs[dataIdx].has_value()
                        ? *dataFragIOCrcs[dataIdx]
                        : ChecksumInfo::create(ChecksumType::CRC32C, buffer.ptr() + dataIdx * fragmentLen, fragmentLen);
     if (dataIdx == 0) {
       combined = fragCrc;
     } else {
-      auto r = combined.combine(fragCrc, fragmentLen);
-      XLOGF_IF(FATAL, !r, "BUG: CRC combine failed");
+      RETURN_ON_ERROR(combined.combine(fragCrc, fragmentLen));
     }
   }
 
@@ -295,6 +285,12 @@ CoTask<Result<std::optional<KvBlobReadRsp>>> KvCacheClient::readImpl(KvExecution
                                                                      ReadFlags metaReadFlags) {
   const auto &config = context.config;
   CO_RETURN_ON_ERROR(req.validate());
+  if (req.buffer.isCuda() && !metaOnly &&
+      (storageConfig_.net_client().force_use_tcp() ||
+       (config.enable_checksum_on_read && storageConfig_.chunk_checksum_type() != ChecksumType::CRC32C))) {
+    co_return makeError(StorageClientCode::kInvalidArg,
+                        "GDR reads require RDMA and CRC32C when verification is enabled");
+  }
 
   auto physicalKey = makePhysicalKey(table, req.key.key);
 
@@ -444,6 +440,19 @@ CoTryTask<detail::KvCRReadResult> KvCacheClient::readCRMetaAllReplicas(KvExecuti
 // readAndValidateCRData — handle CR data: re-read, etag/checksum verify, copy
 // ============================================================================
 
+static Result<Void> verifyCRChecksum(const IOResult &data, const net::RDMABuf &buffer, const KvCacheBlobMeta &meta) {
+  // StorageClient verifies the received bytes before reporting success. Host
+  // configurations can request a transport checksum other than the blob CRC.
+  auto crc = data.checksum;
+  if (crc.type != ChecksumType::CRC32C && !buffer.isCuda()) {
+    crc = ChecksumInfo::create(ChecksumType::CRC32C, buffer.ptr(), *data.lengthInfo);
+  }
+  if (crc.type != ChecksumType::CRC32C || crc.value != meta.checksum) {
+    return makeError(StorageClientCode::kChecksumMismatch, "CR data checksum differs from metadata");
+  }
+  return Void{};
+}
+
 CoTryTask<uint64_t> KvCacheClient::readAndValidateCRData(KvExecutionContextWrapper &context,
                                                          flat::ChainId chainId,
                                                          const ChunkId &blobId,
@@ -464,7 +473,7 @@ CoTryTask<uint64_t> KvCacheClient::readAndValidateCRData(KvExecutionContextWrapp
     // read_cr_buffer_size == 0, i.e. data is not pre-probed), so carrying the MetaChunk along on every
     // re-read is pure overhead. The DataChunk carries its own etag; comparing it against the meta we
     // already validated is enough to confirm the data on the happy path, with no second meta read.
-    auto reRead = co_await readCR(context, chainId, blobId, blobKey, kReadData, buffer);
+    auto reRead = co_await readCR(context, chainId, blobId, blobKey, kReadData, buffer.first(meta.length));
     CO_RETURN_ON_ERROR(reRead);
 
     const bool dataOk = reRead->dataResult && reRead->dataResult->etag == meta.etag;
@@ -508,22 +517,16 @@ CoTryTask<uint64_t> KvCacheClient::readAndValidateCRData(KvExecutionContextWrapp
     }
 
     crResult.dataResult = std::move(*reRead->dataResult);
-
-    // Verify checksum using storage-returned checksum (no need to recompute).
-    if (config.enable_checksum_on_read && crResult.dataResult->checksum.value != meta.checksum) {
-      XLOGF(DFATAL,
-            "CR blob key={} chain={} re-read checksum mismatch: data={}, meta={}",
-            blobKey,
-            chainId,
-            crResult.dataResult->checksum.value,
-            meta.checksum);
-      co_return makeError(StorageClientCode::kChecksumMismatch, "CR blob checksum mismatch on re-read");
+    if (config.enable_checksum_on_read) {
+      CO_RETURN_ON_ERROR(verifyCRChecksum(*crResult.dataResult, buffer, meta));
     }
   }
-  // Non-truncated path: checksum already verified by readCR.
 
   auto &dataResult = *crResult.dataResult;
   auto dataLen = static_cast<uint64_t>(*dataResult.lengthInfo);
+  if (dataLen != meta.length || dataLen > buffer.size()) {
+    co_return makeError(StorageClientCode::kProtocolMismatch, "CR data length differs from metadata");
+  }
 
   // When RDMA read directly into user buffer (non-inline mode), allocatedBuf is empty
   // and data is already at buffer.ptr(). In inline transmission mode (TCP),
@@ -532,6 +535,7 @@ CoTryTask<uint64_t> KvCacheClient::readAndValidateCRData(KvExecutionContextWrapp
 
   // Copy only if RDMA didn't read directly into user's buffer.
   if (!directRead) {
+    if (buffer.isCuda()) co_return makeError(StorageClientCode::kProtocolMismatch, "inline CR data for CUDA");
     auto dataPtr = (uint8_t *)dataResult.allocatedBuf.data.data();
     memcpy(buffer.ptr(), dataPtr, dataLen);
   }
@@ -584,9 +588,10 @@ CoTryTask<detail::KvCRReadResult> KvCacheClient::readCR(KvExecutionContextWrappe
       co_return makeError(StorageClientCode::kInvalidArg, "readCR: kReadData requires a valid dataBuffer");
     }
     dataIdx = reads.size();
+    if (dataBuffer.size() > UINT32_MAX) co_return makeError(StorageClientCode::kInvalidArg, "oversized CR read");
     auto readLen = static_cast<uint32_t>(dataBuffer.size());
     dataIOBuffer.emplace(dataBuffer);
-    reads.push_back(context.createGet(chainId, blobId, KvDataChunk, readLen, dataBuffer.ptr(), &*dataIOBuffer));
+    reads.push_back(context.createGet(chainId, blobId, KvDataChunk, readLen, dataBuffer.address(), &*dataIOBuffer));
   }
 
   if (readGc) {
@@ -682,28 +687,11 @@ CoTryTask<detail::KvCRReadResult> KvCacheClient::readCR(KvExecutionContextWrappe
     }
   }
 
-  // CR data checksum verification against meta
-  // Skip if data was truncated (dataLen < meta.length) — readImpl will re-read and verify.
+  // Also applies to inspect(). A truncated probe is checked on the full reread.
   if (config.enable_checksum_on_read && crResult.meta && crResult.meta->storageType == StorageType::CR &&
-      crResult.dataResult) {
-    auto &dr = *crResult.dataResult;
-    auto dataLen = static_cast<size_t>(*dr.lengthInfo);
-    if (dataLen >= crResult.meta->length) {
-      bool directRead = dr.allocatedBuf.data.empty();
-      auto dataPtr = directRead ? dataBuffer.ptr() : (const uint8_t *)dr.allocatedBuf.data.data();
-      auto dataChecksum = ChecksumInfo::create(ChecksumType::CRC32C, dataPtr, dataLen);
-      if (dataChecksum.value != crResult.meta->checksum) {
-        XLOGF(DFATAL,
-              "readCR: blob key={} chain={} CR data checksum={} != meta checksum={}",
-              blobKey,
-              chainId,
-              dataChecksum.value,
-              crResult.meta->checksum);
-        co_return makeError(StorageClientCode::kChecksumMismatch, "CR data checksum mismatch in readCR");
-      }
-    }
+      crResult.dataResult && *crResult.dataResult->lengthInfo >= crResult.meta->length) {
+    CO_RETURN_ON_ERROR(verifyCRChecksum(*crResult.dataResult, dataBuffer, *crResult.meta));
   }
-
   co_return crResult;
 }
 
@@ -726,19 +714,11 @@ CoTryTask<void> KvCacheClient::readEC(KvExecutionContextWrapper &context,
 
   auto k = ecGroup.group.ecDataFragments;
   auto m = ecGroup.group.ecParityFragments;
-  auto fragmentLen = meta.fragmentLength(k);
-
   XLOGF_IF(FATAL, ecChains.size() != (size_t)(k + m), "BUG: ecChains.size={} != k+m={}", ecChains.size(), k + m);
 
-  // Validate user buffer can hold all k+m fragments (full recovery uses the whole buffer).
-  auto requiredSize = (uint64_t)fragmentLen * ecChains.size();
-  if (buffer.size() < requiredSize) {
-    co_return MAKE_ERROR_F(StorageClientCode::kInvalidArg,
-                           "EC read buffer too small: {} < {}",
-                           buffer.size(),
-                           requiredSize);
-  }
-
+  detail::ECBuffer layout(std::move(buffer), meta.length, k, m);
+  CO_RETURN_ON_ERROR(layout.validate());
+  const auto fragmentLen = static_cast<uint32_t>(layout.fragmentLen);
   auto ecResult = erasure_coding::IsalErasureCodeHelper::getOrCreate(ecGroup.encodingArgs());
   CO_RETURN_ON_ERROR(ecResult);
   auto &ecHelper = *ecResult;
@@ -755,190 +735,67 @@ CoTryTask<void> KvCacheClient::readEC(KvExecutionContextWrapper &context,
   CO_RETURN_ON_ERROR(selectedResult);
   auto &selectedIndices = *selectedResult;
 
-  // Read selected fragments in parallel.
-  // Use a single shared IOBuffer wrapping the original buffer instead of per-fragment
-  // subranges to avoid N shared_ptr copies and N IOBuffer constructions.
-  std::vector<ReadIO> reads;
-  reads.reserve(selectedIndices.size());
-  IOBuffer sharedBuffer(buffer);
+  const auto total = static_cast<uint32_t>(k + m);
+  std::vector<ECFragmentState> fragmentStates(total);
+  std::vector<uint32_t> matchedIndices;
+  uint32_t permanentlyBadCount = 0;
   auto ecChunkId = getKvChunkId(blobId, KvECFragmentChunk);
+  IOBuffer user(layout.data);
 
-  // Only k etag-matching fragments are needed to decode; once satisfied, the storage
-  // client stops retrying the remaining reads (they keep their last transient error,
-  // classified as transient below) instead of driving all k+extra to completion.
-  ReadQuorum readQuorum(k, ecGroup.group.etag);
-  for (auto idx : selectedIndices) {
-    uint8_t *data = buffer.ptr() + idx * fragmentLen;
-    reads.push_back(context.createGet(ecChains[idx], ecChunkId, fragmentLen, data, &sharedBuffer));
-    reads.back().quorum = &readQuorum;
-  }
-
-  co_await context.batchRead({reads.begin(), reads.end()},
-                             true /*failFastIfChainUnavailable*/,
-                             context.ioTagCache.readEC,
-                             /*failFastIfBandwidthThrottled=*/true);
-
-  // Classify read results and build fragment states for potential reconstruct-on-read.
-  auto total = (uint32_t)(k + m);
-  std::vector<ECFragmentState> fragmentStates(total);  // default: kNotRead
-  std::vector<uint32_t> goodIndices;
-  goodIndices.reserve(selectedIndices.size());
-  bool needsReconstruct = false;
-
-  for (size_t i = 0; i < reads.size(); i++) {
-    auto idx = selectedIndices[i];
-    auto readStatus = classifyFragmentRead(reads[i], ecGroup.group.etag);
-    fragmentStates[idx].status = readStatus;
-    if (readStatus == ECFragmentReadStatus::kSuccess) {
-      goodIndices.push_back(idx);
-      fragmentStates[idx].currentEtag = ecGroup.group.etag;
-      fragmentStates[idx].ioChecksum = reads[i].result.checksum;
-    } else if (readStatus == ECFragmentReadStatus::kDefinitiveFailure) {
-      needsReconstruct = true;
-      fragmentStates[idx].currentEtag = reads[i].success() ? reads[i].result.etag : ETag();
+  for (bool fullScan : {false, true}) {
+    if (fullScan) {
+      num_read_ec_full_scan.addSample(1, context.ioTagCache.opTagSet);
+      routing = txnClient_->getCurrentRoutingInfo();
+      selectedIndices.clear();
+      for (uint32_t i = 0; i < total; ++i) {
+        auto status = fragmentStates[i].status;
+        if (status == ECFragmentReadStatus::kSuccess || status == ECFragmentReadStatus::kDefinitiveFailure) continue;
+        if (storage::client::blob::chainAvailable(*routing->raw(), ecChains[i])) selectedIndices.push_back(i);
+      }
+      if (selectedIndices.empty()) break;
     }
-  }
 
-  if (goodIndices.size() < k) {
-    // Not enough good fragments even with extras — fall back to full scan.
-    num_read_ec_full_scan.addSample(1, context.ioTagCache.opTagSet);
-    co_return co_await readECWithFullScan(context,
-                                          chainId,
-                                          blobId,
-                                          blobKey,
-                                          meta,
-                                          buffer,
-                                          ecGroup,
-                                          std::move(fragmentStates));
-  }
+    // Allocate only for a padded data tail or when reading parity. Preserve
+    // scratch across both rounds so earlier good fragments remain available.
+    if (layout.needsScratch(selectedIndices)) {
+      Result<Void> prepared = Void{};
+      co_await context.onGpu([&] { prepared = layout.prepare(); });
+      CO_RETURN_ON_ERROR(prepared);
+    }
 
-  // Select k good fragments, decode missing data fragments.
-  CO_RETURN_ON_ERROR(selectAndDecodeFragments(goodIndices, k, fragmentLen, *ecHelper, buffer, blobId, chainId));
-
-  // Verify checksum using CRC combine.
-  if (config.enable_checksum_on_read) {
-    std::vector<std::optional<ChecksumInfo>> dataFragIOCrcs(k);
-    for (uint32_t i = 0; i < k; i++) {
-      if (fragmentStates[i].status == ECFragmentReadStatus::kSuccess) {
-        dataFragIOCrcs[i] = fragmentStates[i].ioChecksum;
+    IOBuffer scratch(layout.scratch);
+    std::vector<ReadIO> reads;
+    reads.reserve(selectedIndices.size());
+    ReadQuorum quorum(k, ecGroup.group.etag, matchedIndices.size());
+    for (auto i : selectedIndices) {
+      auto io = i < layout.direct ? &user : &scratch;
+      auto data = layout.address(i);
+      reads.push_back(context.createGet(ecChains[i], ecChunkId, fragmentLen, data, io));
+      reads.back().quorum = &quorum;
+    }
+    co_await context.batchRead(reads,
+                               !fullScan || config.ec_read_full_scan_fail_fast_if_chain_unavailable,
+                               fullScan ? context.ioTagCache.readECFullScan : context.ioTagCache.readEC,
+                               /*failFastIfBandwidthThrottled=*/true);
+    for (size_t j = 0; j < reads.size(); ++j) {
+      auto i = selectedIndices[j];
+      auto &read = reads[j];
+      auto &state = fragmentStates[i];
+      state.status = classifyFragmentRead(read, ecGroup.group.etag);
+      if (state.status == ECFragmentReadStatus::kSuccess) {
+        if (read.resultLen() != fragmentLen) {
+          state.status = ECFragmentReadStatus::kTransientError;
+          continue;
+        }
+        matchedIndices.push_back(i);
+        state.currentEtag = ecGroup.group.etag;
+        state.ioChecksum = read.result.checksum;
+      } else if (state.status == ECFragmentReadStatus::kDefinitiveFailure) {
+        ++permanentlyBadCount;
+        state.currentEtag = read.success() ? read.result.etag : ETag();
       }
     }
-    CO_RETURN_ON_ERROR(
-        verifyECDataChecksum(fragmentLen, meta.length, meta.checksum, buffer, dataFragIOCrcs, blobId, chainId));
-  }
-
-  // Best-effort reconstruct-on-read for definitively inconsistent fragments.
-  if (needsReconstruct) {
-    co_await maybeReconstructOnRead(context, chainId, blobId, blobKey, meta, buffer, ecGroup, fragmentStates);
-  }
-
-  co_return Void{};
-}
-
-// ============================================================================
-// readECWithFullScan — full fragment scan and recovery
-// Note: No blob client equivalent (blob retries via kTxnWaitAndRetry).
-// ============================================================================
-
-CoTryTask<void> KvCacheClient::readECWithFullScan(KvExecutionContextWrapper &context,
-                                                  flat::ChainId chainId,
-                                                  const ChunkId &blobId,
-                                                  const KvBlobKey &blobKey,
-                                                  const KvCacheBlobMeta &meta,
-                                                  net::RDMABuf buffer,
-                                                  const ResolvedEcGroup &ecGroup,
-                                                  std::vector<ECFragmentState> fragmentStates) {
-  const auto &config = context.config;
-  auto &ecChains = ecGroup;
-
-  auto k = ecGroup.group.ecDataFragments;
-  auto m = ecGroup.group.ecParityFragments;
-  auto fragmentLen = meta.fragmentLength(k);
-  auto total = (uint32_t)(k + m);
-
-  auto ecResult = erasure_coding::IsalErasureCodeHelper::getOrCreate(ecGroup.encodingArgs());
-  CO_RETURN_ON_ERROR(ecResult);
-  auto &ecHelper = *ecResult;
-
-  XLOGF_IF(FATAL, ecChains.size() != total, "BUG: ecChains.size={} != total={}", ecChains.size(), total);
-  XLOGF_IF(FATAL,
-           buffer.size() < (size_t)fragmentLen * total,
-           "BUG: buffer too small for recovery: {} < {}",
-           buffer.size(),
-           (size_t)fragmentLen * total);
-
-  // Initialize fragmentStates if not provided by readEC's normal path.
-  if (fragmentStates.empty()) {
-    fragmentStates.resize(total);  // default: kNotRead
-  }
-  XLOGF_IF(FATAL,
-           fragmentStates.size() != total,
-           "BUG: fragmentStates.size={} != total={}",
-           fragmentStates.size(),
-           total);
-
-  // Collect already-classified results from the normal path.
-  // Definitive results (kSuccess / kDefinitiveFailure) are kept; transient errors and kNotRead
-  // fragments need (re-)reading.
-  std::vector<uint32_t> matchedIndices;
-  bool needsReconstruct = false;
-  uint32_t permanentlyBadCount = 0;
-
-  for (uint32_t i = 0; i < total; i++) {
-    auto st = fragmentStates[i].status;
-    if (st == ECFragmentReadStatus::kSuccess) {
-      matchedIndices.push_back(i);
-    } else if (st == ECFragmentReadStatus::kDefinitiveFailure) {
-      needsReconstruct = true;
-      permanentlyBadCount++;
-    }
-  }
-
-  // Read remaining fragments: those that are kNotRead or kTransientError.
-  // Use a single shared IOBuffer wrapping the original buffer instead of per-fragment subranges.
-  auto routing = txnClient_->getCurrentRoutingInfo();
-  std::vector<ReadIO> reads;
-  std::vector<uint32_t> readIndices;
-  IOBuffer sharedBuffer(buffer);
-  auto ecChunkId = getKvChunkId(blobId, KvECFragmentChunk);
-
-  // k matching fragments are needed in total; those from the normal path already count.
-  ReadQuorum readQuorum(k, ecGroup.group.etag, matchedIndices.size());
-  for (uint32_t i = 0; i < total; i++) {
-    auto st = fragmentStates[i].status;
-    if (st == ECFragmentReadStatus::kSuccess || st == ECFragmentReadStatus::kDefinitiveFailure) {
-      continue;
-    }
-    if (!hf3fs::storage::client::blob::chainAvailable(*routing->raw(), ecChains[i])) {
-      continue;
-    }
-    uint8_t *data = buffer.ptr() + i * fragmentLen;
-    reads.push_back(context.createGet(ecChains[i], ecChunkId, fragmentLen, data, &sharedBuffer));
-    reads.back().quorum = &readQuorum;
-    readIndices.push_back(i);
-  }
-
-  if (!reads.empty()) {
-    co_await context.batchRead({reads.begin(), reads.end()},
-                               config.ec_read_full_scan_fail_fast_if_chain_unavailable /*failFastIfChainUnavailable*/,
-                               context.ioTagCache.readECFullScan,
-                               /*failFastIfBandwidthThrottled=*/true);
-  }
-
-  // Classify newly-read fragments
-  for (size_t readIdx = 0; readIdx < reads.size(); readIdx++) {
-    auto i = readIndices[readIdx];
-    auto readStatus = classifyFragmentRead(reads[readIdx], ecGroup.group.etag);
-    fragmentStates[i].status = readStatus;
-    if (readStatus == ECFragmentReadStatus::kSuccess) {
-      matchedIndices.push_back(i);
-      fragmentStates[i].currentEtag = ecGroup.group.etag;
-      fragmentStates[i].ioChecksum = reads[readIdx].result.checksum;
-    } else if (readStatus == ECFragmentReadStatus::kDefinitiveFailure) {
-      fragmentStates[i].currentEtag = reads[readIdx].success() ? reads[readIdx].result.etag : ETag();
-      needsReconstruct = true;
-      permanentlyBadCount++;
-    }
+    if (matchedIndices.size() >= k) break;
   }
 
   if (matchedIndices.size() < k) {
@@ -976,26 +833,30 @@ CoTryTask<void> KvCacheClient::readECWithFullScan(KvExecutionContextWrapper &con
     }
   }
 
-  // Select k good fragments, decode missing data fragments.
-  CO_RETURN_ON_ERROR(selectAndDecodeFragments(matchedIndices, k, fragmentLen, *ecHelper, buffer, blobId, chainId));
-
-  // Verify checksum using CRC combine.
+  std::vector<std::optional<ChecksumInfo>> crcs;
   if (config.enable_checksum_on_read) {
-    std::vector<std::optional<ChecksumInfo>> dataFragIOCrcs(k);
-    for (uint32_t i = 0; i < k; i++) {
-      if (fragmentStates[i].status == ECFragmentReadStatus::kSuccess) {
-        dataFragIOCrcs[i] = fragmentStates[i].ioChecksum;
-      }
+    crcs.reserve(k);
+    for (uint32_t i = 0; i < k; ++i) crcs.push_back(fragmentStates[i].ioChecksum);
+  }
+  auto finish = [&]() -> Result<Void> {
+    RETURN_ON_ERROR(decodeFragments(matchedIndices, *ecHelper, layout, crcs));
+    if (!crcs.empty()) {
+      RETURN_ON_ERROR(
+          verifyECDataChecksum(fragmentLen, meta.length, meta.checksum, layout.data, crcs, blobId, chainId));
     }
-    CO_RETURN_ON_ERROR(
-        verifyECDataChecksum(fragmentLen, meta.length, meta.checksum, buffer, dataFragIOCrcs, blobId, chainId));
+    return layout.copyTail(false);
+  };
+  if (layout.data.isCuda() && layout.scratch) {
+    Result<Void> result = Void{};
+    co_await context.onGpu([&] { result = finish(); });
+    CO_RETURN_ON_ERROR(result);
+  } else {
+    CO_RETURN_ON_ERROR(finish());
   }
-
-  // Best-effort reconstruct-on-read for definitively missing/mismatched fragments.
-  if (needsReconstruct) {
-    co_await maybeReconstructOnRead(context, chainId, blobId, blobKey, meta, buffer, ecGroup, fragmentStates);
+  layout.scratch = {};
+  if (permanentlyBadCount) {
+    co_await maybeReconstructOnRead(context, chainId, blobId, blobKey, meta, layout.data, ecGroup, fragmentStates);
   }
-
   co_return Void{};
 }
 

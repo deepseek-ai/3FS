@@ -42,6 +42,13 @@ class RecordingReadClient : public StorageClientImpl {
     co_await sendOpsWithRetry<ReadIO>(ctx, ops, send, retryOptions);
   }
 
+  static bool samePendingKey(net::RDMAAffinity a, net::RDMAAffinity b) {
+    ReadBatchParams first{nullptr, flat::UserInfo{}, 0, Duration{}, ChecksumType::NONE, 0, false, 0, a};
+    auto second = first;
+    second.affinity = b;
+    return first == second;
+  }
+
   struct Sent {
     MethodType method;
     NodeId node;
@@ -111,6 +118,13 @@ class TestPendingReadBatch : public ::testing::Test {
   uint8_t data_ = 0;
   uint64_t nextChunk_ = 0;
 };
+
+TEST(StorageClientBatchPacking, PendingKeysSeparateRegistrations) {
+  EXPECT_TRUE(RecordingReadClient::samePendingKey({3, 1}, {3, 1}));
+  EXPECT_FALSE(RecordingReadClient::samePendingKey({}, {0xffff, 0xffff}));
+  EXPECT_FALSE(RecordingReadClient::samePendingKey({3, 1}, {3, 2}));
+  EXPECT_FALSE(RecordingReadClient::samePendingKey({3, 1}, {1, 1}));
+}
 
 TEST(StorageClientBatchPacking, DefaultsToBalancedForAllOperations) {
   StorageClient::TrafficControlConfig config;

@@ -92,9 +92,9 @@ CoTryTask<void> KvCacheClient::reconstructOnRead(KvExecutionContextWrapper &cont
   }
 
   // Re-encode the decoded data to get correct fragment content (data + parity).
-  // The buffer already holds decoded data in [0, k*fragmentLen) and has room for parity.
+  // The original logical bytes are contiguous on both host and CUDA.
   auto encodingArgs = ecGroup.encodingArgs();
-  auto fragments = ecEncode(meta.length, encodingArgs, buffer);
+  auto fragments = co_await ecEncode(context, meta.length, encodingArgs, buffer);
   if (!fragments) {
     XLOGF(WARN,
           "reconstructOnRead: ecEncode failed for blob key={} chain={}: {}",
@@ -138,7 +138,7 @@ CoTryTask<void> KvCacheClient::reconstructOnRead(KvExecutionContextWrapper &cont
                                        ecChunkId,
                                        fragmentLen,
                                        std::max(512u << 10, folly::nextPowTwo(fragmentLen)),
-                                       rdmabuf.ptr(),
+                                       rdmabuf.address(),
                                        &iobuffers[j],
                                        flags,
                                        expectedTag,

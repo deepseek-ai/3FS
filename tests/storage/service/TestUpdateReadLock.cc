@@ -785,8 +785,9 @@ TEST_P(TestUpdateReadLock, ReadLockRejectsEachWriteParameterBeforeWriting) {
       {"rdmabuf rkey without address",
        "rdmabuf",
        [](UpdateIO &io) {
-         io.rdmabuf.rkeys()[0].devId = 0;
-         io.rdmabuf.rkeys()[0].rkey = 1;
+         net::RDMARemoteBuf::Keys keys;
+         ASSERT_TRUE(keys.insert(0, 1));
+         io.rdmabuf = {0, 0, keys};
        }},
       {"desiredTag", "desiredTag", [](UpdateIO &io) { io.desiredTag = "must-not-mutate"; }},
       {"checksum type", "checksum", [](UpdateIO &io) { io.checksum.type = ChecksumType::CRC32C; }},

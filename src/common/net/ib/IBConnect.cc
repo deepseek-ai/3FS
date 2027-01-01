@@ -308,7 +308,8 @@ static bool checkDeviceMatch(const IBDeviceInfo::PortInfo &remotePort,
 void IBQueryRsp::findMatchDevices(const std::string &describe,
                                   std::vector<IBQueryRsp::Match> &ibMatches,
                                   std::vector<IBQueryRsp::Match> &roceMatches,
-                                  bool checkZone) {
+                                  bool checkZone,
+                                  RDMAAffinity affinity) {
   for (const auto &remote : devices) {
     for (const auto &remotePort : remote.ports) {
       if (remotePort.link_layer != IBV_LINK_LAYER_INFINIBAND && remotePort.link_layer != IBV_LINK_LAYER_ETHERNET) {
@@ -316,6 +317,7 @@ void IBQueryRsp::findMatchDevices(const std::string &describe,
         continue;
       }
       for (const auto &local : IBDevice::all()) {
+        if (!affinity.allows(local->id())) continue;
         for (const auto &[localPortNum, localPort] : local->ports()) {
           std::set<std::string> zones;
           if (!checkDeviceMatch(remotePort, *local, localPort, localPortNum, zones)) {
@@ -367,7 +369,7 @@ Result<std::vector<IBQueryRsp::Match>> IBQueryRsp::selectDevices(const std::stri
     return makeError(RPCCode::kIBDeviceNotFound, fmt::format("IBSocket {} peer doesn't have active port", describe));
   }
 
-  const auto &[avoidLocalNic, preferredRemoteNic, occupiedRemoteNics] = preference;
+  const auto &[avoidLocalNic, preferredRemoteNic, occupiedRemoteNics, affinity] = preference;
   for (auto checkZone : {true, false}) {
     if (!checkZone) {
       if (!IBManager::instance().config().allow_unknown_zone()) {
@@ -379,7 +381,7 @@ Result<std::vector<IBQueryRsp::Match>> IBQueryRsp::selectDevices(const std::stri
 
     std::vector<Match> ibMatches;
     std::vector<Match> roceMatches;
-    findMatchDevices(describe, ibMatches, roceMatches, checkZone);
+    findMatchDevices(describe, ibMatches, roceMatches, checkZone, affinity);
 
     std::vector<Match> allMatches;
     allMatches.insert(allMatches.end(), ibMatches.begin(), ibMatches.end());
@@ -427,7 +429,7 @@ Result<std::vector<IBQueryRsp::Match>> IBQueryRsp::selectDevices(const std::stri
     auto pick = [&](auto first, auto last, std::optional<uint64_t> avoid) -> const Match * {
       const auto *firstDevice = selected.empty() ? nullptr : selected.front().localDev.get();
       const Match *best = nullptr;
-      std::pair bestRank{true, true};
+      std::tuple bestRank{true, true, true};
       for (auto it = first; it != last; ++it) {
         const auto &group = byRemoteNic.at(*it);
         auto start = (base + slot + selected.size()) % group.size();
@@ -440,11 +442,12 @@ Result<std::vector<IBQueryRsp::Match>> IBQueryRsp::selectDevices(const std::stri
             continue;
           }
           auto sameLocalDevice = match->localDev.get() == firstDevice;
-          if (!remoteUsed && !sameLocalDevice) {
+          auto secondary = !affinity.prefers(match->localDev->id());
+          if (!secondary && !remoteUsed && !sameLocalDevice) {
             return match;
           }
-          // Cover a new remote NIC first, then prefer a different local device.
-          auto rank = std::pair{remoteUsed, sameLocalDevice};
+          // Prefer local PCIe proximity within a health tier, then NIC diversity.
+          auto rank = std::tuple{secondary, remoteUsed, sameLocalDevice};
           if (!best || rank < bestRank) {
             best = match;
             bestRank = rank;
@@ -659,7 +662,9 @@ CoTryTask<void> IBSocket::connect(serde::ClientContext &ctx,
     co_return makeError(RPCCode::kIBDeviceNotInitialized);
   }
 
-  endpoint = (endpoint.empty() ? ctx.addrs() : endpoint).tcp();
+  if (endpoint.empty()) endpoint = ctx.addrs();
+  preference.affinity = preference.affinity & endpoint.affinity;
+  endpoint = endpoint.tcp();
   // Preserve the per-RPC timeout for legacy single-address connections.
   std::optional<SteadyTime> deadline;
   if (endpoint.size() > 1) {

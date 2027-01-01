@@ -87,12 +87,12 @@ static constexpr uint32_t kMaxMetaChunkSize = 4096;
 // ============================================================================
 
 /// Data to write for a blob — user provides the buffer.
-/// buffer.ptr() points to the start of user data; buffer must be large enough
+/// buffer.address() points to the start of user data; a host buffer must be large enough
 /// to hold data (dataLength bytes) plus any EC parity space.
 struct KvBlobUpdate {
   KvBlobKey key;
-  net::RDMABuf buffer;                 // RDMA buffer (user-provided, must hold data + parity)
-  uint64_t dataLength = 0;             // Actual data length in bytes (starts at buffer.ptr())
+  net::RDMABuf buffer;                 // RDMA buffer (host: data + parity; CUDA: logical data only)
+  uint64_t dataLength = 0;             // Actual data length in bytes (starts at buffer.address())
   std::optional<KvBlobKey> parentKey;  // Optional parent key for tree structure (per-blob)
   TagsMap userAttrs;                   // User-defined attributes
 
@@ -108,6 +108,8 @@ struct KvBlobUpdate {
         parentKey(std::move(parentKey)),
         userAttrs(std::move(userAttrs)) {}
 
+  bool writesCR(size_t threshold) const { return !dataLength || dataLength < threshold; }
+
   /// Validate input consistency.
   Result<Void> validate() const {
     RETURN_ON_ERROR(key.validate());
@@ -117,8 +119,8 @@ struct KvBlobUpdate {
       if (!buffer) {
         return makeError(StorageClientCode::kInvalidArg, "buffer is null");
       }
-      if (dataLength > buffer.size()) {
-        return makeError(StorageClientCode::kInvalidArg, "data length exceeds buffer size");
+      if (dataLength > buffer.size() || dataLength > UINT32_MAX) {
+        return makeError(StorageClientCode::kInvalidArg, "data length exceeds buffer or IO size");
       }
     }
     if (parentKey) {
@@ -141,14 +143,14 @@ struct KvBlobUpdate {
 /// Data is written to the beginning of the buffer provided in KvBlobReadReq.
 struct KvBlobReadRsp {
   KvCacheBlobMeta meta;     // Blob metadata
-  uint64_t dataLength = 0;  // Actual data length (data starts at buffer.ptr())
+  uint64_t dataLength = 0;  // Actual data length (data starts at buffer.address())
 };
 
 /// Read request for a single blob — user provides the buffer for data output.
-/// Data will be written starting at buffer.ptr().
+/// Data will be written starting at buffer.address().
 struct KvBlobReadReq {
   KvBlobKey key;
-  net::RDMABuf buffer;  // RDMA buffer (user-provided, data will be read into buffer.ptr())
+  net::RDMABuf buffer;  // RDMA buffer (user-provided, data will be read into buffer.address())
 
   KvBlobReadReq() = default;
   KvBlobReadReq(KvBlobKey key, net::RDMABuf buffer)
@@ -249,10 +251,13 @@ struct BlobWriteCtx {
   uint32_t ecOffsetSeed;
   std::optional<ChecksumInfo> dataChecksum;
   std::optional<EcWriteDecision> ecDecision;
+  std::optional<Status> checksumError{};
 
-  const ChecksumInfo &ensureChecksum(const uint8_t *data, uint64_t length) {
+  const ChecksumInfo &ensureChecksum(const KvBlobUpdate &blob) {
     if (!dataChecksum) {
-      dataChecksum = ChecksumInfo::create(ChecksumType::CRC32C, data, length);
+      // CUDA CRCs are computed in a batch for CR, or during EC encoding.
+      dataChecksum =
+          ChecksumInfo::create(ChecksumType::CRC32C, blob.dataLength ? blob.buffer.ptr() : nullptr, blob.dataLength);
     }
     return *dataChecksum;
   }
@@ -301,7 +306,7 @@ struct KvMigrateRsp {
 /// Migrate request for a single blob — caller provides the scratch buffer.
 /// migrate does NOT allocate internally: this one buffer is used for BOTH the EC read of the current
 /// fragments AND the in-place re-encode into the target layout (readEC decodes the data contiguously
-/// at buffer.ptr(), then ecEncode re-encodes from those same front bytes — no copy). It must therefore
+/// at buffer.address(), then ecEncode re-encodes from those same front bytes — no copy). It must therefore
 /// be large enough for the larger of the two layouts: max(oldFragmentLen*(oldK+oldM),
 /// newFragmentLen*(newK+newM)). Since those sizes depend on the blob's length and both EC groups
 /// (known only after reading meta), size the buffer for the worst case you intend to migrate; migrate
@@ -856,6 +861,13 @@ struct KvExecutionContextWrapper {
         XLOGF_IF(FATAL, !result, "BUG");
       }
     }
+  }
+
+  // Release the transaction's pending batch before blocking a background
+  // worker on GPU completion. No other IO may be issued concurrently.
+  template <class F>
+  CoTask<void> onGpu(F &&fn) {
+    return ctx->wait(client.maybeOffloadToBgPool(true, std::forward<F>(fn)));
   }
 
   /// Wait for an externally-created coroutine to complete within the current
@@ -1655,25 +1667,13 @@ class KvCacheClient {
   /// EC read normal path: select k fragments, verify etag, decode.
   /// Returns decoded data on success; enters full scan on etag mismatch.
   /// Ref: blob readEC() in blob/ECRead.cc — but KvCache does NOT retry on
-  ///      etag mismatch (no kTxnWaitAndRetry), instead enters readECWithFullScan.
+  ///      etag mismatch (no kTxnWaitAndRetry), instead scans remaining fragments.
   CoTryTask<void> readEC(KvExecutionContextWrapper &context,
                          flat::ChainId chainId,
                          const ChunkId &blobId,
                          const KvBlobKey &blobKey,
                          const KvCacheBlobMeta &meta,
                          net::RDMABuf buffer);
-
-  /// EC read full-scan path: read all k+m fragments, group by etag,
-  /// decode from k matching fragments. Reuses already-classified fragment states from
-  /// the normal path to skip re-reading definitive results.
-  CoTryTask<void> readECWithFullScan(KvExecutionContextWrapper &context,
-                                     flat::ChainId chainId,
-                                     const ChunkId &blobId,
-                                     const KvBlobKey &blobKey,
-                                     const KvCacheBlobMeta &meta,
-                                     net::RDMABuf buffer,
-                                     const ResolvedEcGroup &ecGroup,
-                                     std::vector<ECFragmentState> fragmentStates = {});
 
   // --------------------------------------------------------------------------
   // Write path
@@ -1711,7 +1711,6 @@ class KvCacheClient {
                                      const ChunkId &blobId,
                                      KvBlobUpdate &blob,
                                      const ETag &newEtag,
-                                     const ChecksumInfo &dataChecksum,
                                      BlobWriteCtx &writeCtx,
                                      std::optional<KvCacheBlobMeta> existingMeta,
                                      std::optional<KvCacheGcInfo> existingGcInfo);
@@ -1774,12 +1773,13 @@ class KvCacheClient {
                                    const ETag &ownGcEtag = ETag(),
                                    const KvBlobKey &blobKey = {});
 
-  /// Static EC encode helper: encode buffer[0, length) into k+m fragments, parity placed right after
-  /// the data in `buffer` (ISA-L types only). Overwrites `buffer` past `length`: the zero padding of
-  /// the last data fragment and the parity region (see blob::encodeFragments).
-  static Result<std::vector<std::pair<net::RDMABuf, ChecksumInfo>>> ecEncode(uint64_t length,
-                                                                             const EncodingArgs &encodingArgs,
-                                                                             net::RDMABuf buffer);
+  using Fragments = std::vector<std::pair<net::RDMABuf, ChecksumInfo>>;
+  // Host uses the caller's tail. CUDA uses a registered device workspace.
+  static CoTryTask<Fragments> ecEncode(KvExecutionContextWrapper &context,
+                                       uint64_t length,
+                                       const EncodingArgs &encodingArgs,
+                                       net::RDMABuf buffer,
+                                       std::optional<ChecksumInfo> *logicalCrc = nullptr);
 
   // --------------------------------------------------------------------------
   // Remove
@@ -1949,7 +1949,7 @@ class KvCacheClient {
   //      batchReconstruct API; KvCache does inline reconstruct during read.
   // --------------------------------------------------------------------------
 
-  /// Shared gate for best-effort reconstruct-on-read, called by readEC / readECWithFullScan
+  /// Shared gate for best-effort reconstruct-on-read, called after either EC read round
   /// when the read saw at least one definitive fragment failure. Records
   /// num_ec_reconstruct_needed, then applies the enable_reconstruct_on_read probability,
   /// write-bandwidth and read-deadline gates (each recording its skip metric) before

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fmt/format.h>
@@ -14,6 +15,12 @@
 #include <set>
 #include <thread>
 #include <vector>
+
+#if HF3FS_ENABLE_GDR
+#include <cuda_runtime_api.h>
+
+#include "client/storage/gdr/CudaContext.h"
+#endif
 
 #include "client/kvcache/KvCacheClient.h"
 #include "client/storage/StorageClient.h"
@@ -260,6 +267,137 @@ uint32_t KvCacheClientTest::crServers_;
 uint32_t KvCacheClientTest::ecData_;
 uint32_t KvCacheClientTest::ecParity_;
 uint32_t KvCacheClientTest::ecServers_;
+
+#if HF3FS_ENABLE_GDR
+// Explicit opt-in: a misconfigured HCA / DMA-BUF must fail the hardware job,
+// not silently turn an expected GPUDirect run into a skipped test.
+TEST_F(KvCacheClientTest, GPUDirectRoundTrip) {
+  auto enabled = std::getenv("HF3FS_TEST_GDR");
+  if (!enabled || std::string_view(enabled) != "1") GTEST_SKIP() << "set HF3FS_TEST_GDR=1 on an NVIDIA/RDMA test host";
+  ASSERT_EQ(cudaSetDevice(0), cudaSuccess);
+  constexpr size_t poolBytes = 2 << 20;
+  uint8_t *device = nullptr;
+  ASSERT_EQ(cudaMalloc(reinterpret_cast<void **>(&device), poolBytes), cudaSuccess);
+  SCOPE_EXIT { EXPECT_EQ(cudaFree(device), cudaSuccess); };
+  cudaStream_t stream;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  SCOPE_EXIT { EXPECT_EQ(cudaStreamDestroy(stream), cudaSuccess); };
+
+  net::CudaContext::Registry registry;
+  std::vector<uint8_t> host(poolBytes);
+  EXPECT_FALSE(registry.registerBuffer(host.data(), host.size()));
+  EXPECT_FALSE(registry.registerBuffer(device + 1, poolBytes - 1));
+  auto registered = registry.registerBuffer(device, poolBytes);
+  ASSERT_OK(registered);
+  auto pool = std::move(*registered);
+  ASSERT_TRUE(pool.isCuda());
+  EXPECT_TRUE(pool.affinity().required);
+  for (const auto &dev : net::IBDevice::all()) {
+    EXPECT_EQ(pool.getMR(dev->id()) != nullptr, pool.affinity().allows(dev->id()));
+    EXPECT_EQ(pool.toRemoteBuf().getRkey(dev->id()).has_value(), pool.affinity().allows(dev->id()));
+  }
+  {
+    auto *ctx = pool.cuda();
+    auto first = ctx->workspace(16385);
+    ASSERT_OK(first);
+    auto *initial = first->address();
+    auto held = first->subrange(32, 1);
+    *first = {};
+    auto another = ctx->workspace(16385);
+    ASSERT_OK(another);
+    EXPECT_NE(another->address(), initial);
+    held = {};
+    auto reused = ctx->workspace(16385);
+    ASSERT_OK(reused);
+    EXPECT_EQ(reused->address(), initial);
+    EXPECT_FALSE(ctx->workspace(257u << 20));
+  }
+  {
+    auto bytes = pool.subrange(3, 32771);
+    ASSERT_EQ(cudaMemsetAsync(bytes.address(), 0, bytes.size(), stream), cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    auto expected = ChecksumInfo::create(ChecksumType::CRC32C, host.data(), bytes.size());
+    auto before = pool.cuda()->checksums({&bytes, 1});
+    ASSERT_OK(before);
+    EXPECT_EQ(before->front(), expected.value);
+    ASSERT_EQ(cudaMemsetAsync(bytes.address() + 16384, 1, 1, stream), cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    auto after = pool.cuda()->checksums({&bytes, 1});
+    ASSERT_OK(after);
+    EXPECT_NE(after->front(), expected.value);
+  }
+  auto cpu = net::RDMABuf::createFromUserBuffer(host.data(), host.size());
+  ASSERT_TRUE(cpu);
+  const auto sentinel = uint8_t(0xa5);
+  constexpr size_t offset = 257;
+  for (auto [pull, verify] :
+       {std::pair{false, true}, std::pair{true, true}, std::pair{false, false}, std::pair{true, false}}) {
+    auto storage = createStorageConfig();
+    storage.set_enable_batch_read_rdma_pull(pull);
+    storage.set_max_inline_read_bytes(1_MB);
+    storage.set_max_inline_write_bytes(1_MB);
+    storage.traffic_control().set_merge_pending_read_batches(true);
+    auto config = KvCacheClientConfig();
+    config.set_read_cr_buffer_size(1_KB);
+    config.set_ec_read_prefer_data_fragments(0.0);
+    config.set_enable_checksum_on_read(verify);
+    KvTableConfig tc;
+    tc.set_chains_per_tree(4);
+    tc.set_cr_chain_table_id(crTableId_);
+    tc.set_cr_chain_table_version(flat::ChainTableVersion(1));
+    enablePerBlobEc(tc, ecTableId_, ecData_, ecParity_);
+    setTableConfig(config, kTestTable, tc);
+    KvCacheClient client(config, storage, *fsClient_->mgmtd_client());
+    ASSERT_OK(client.start(folly::getGlobalCPUExecutor()));
+    SCOPE_EXIT { client.stop(); };
+
+    for (size_t size : {61u, 4099u, 65536u, 112641u, 450563u}) {
+      auto gpu = pool.subrange(offset, size);
+      std::vector<uint8_t> payload;
+      generateRandomData(payload, size);
+      auto reset = [&] {
+        ASSERT_EQ(cudaMemsetAsync(device, sentinel, poolBytes, stream), cudaSuccess);
+        ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+      };
+      for (bool writeGpu : {true, false}) {
+        SCOPED_TRACE(fmt::format("pull={} verify={} writeGpu={} bytes={}", pull, verify, writeGpu, size));
+        auto name = fmt::format("gdr-{}-{}-{}-{}", pull, verify, writeGpu, size);
+        KvBlobKey key(name, name, 0);
+        reset();
+        std::copy(payload.begin(), payload.end(), host.begin());
+        ASSERT_EQ(cudaMemcpyAsync(device + offset, host.data(), size, cudaMemcpyHostToDevice, stream), cudaSuccess);
+        ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+        KvBlobUpdate update(key, writeGpu ? gpu : cpu, size);
+        auto writes = folly::coro::blockingWait(client.write(kTestTable, {&update, 1}));
+        ASSERT_EQ(writes.size(), 1);
+        ASSERT_OK(writes.front());
+        if (writeGpu) {
+          uint8_t guard;
+          ASSERT_EQ(cudaMemcpy(&guard, device + offset + size, 1, cudaMemcpyDeviceToHost), cudaSuccess);
+          EXPECT_EQ(guard, sentinel);
+        }
+        for (bool readGpu : {true, false}) {
+          reset();
+          std::fill(host.begin(), host.end(), 0);
+          KvBlobReadReq req(key, readGpu ? gpu : cpu);
+          auto reads = folly::coro::blockingWait(client.read(kTestTable, {&req, 1}, false));
+          ASSERT_EQ(reads.size(), 1);
+          ASSERT_OK(reads.front());
+          ASSERT_TRUE(reads.front()->has_value());
+          EXPECT_EQ((**reads.front()).dataLength, size);
+          if (readGpu) {
+            ASSERT_EQ(cudaMemcpyAsync(host.data(), device, poolBytes, cudaMemcpyDeviceToHost, stream), cudaSuccess);
+            ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+            EXPECT_EQ(host[offset - 1], sentinel);
+            EXPECT_EQ(host[offset + size], sentinel);
+          }
+          EXPECT_EQ(memcmp(payload.data(), host.data() + (readGpu ? offset : 0), size), 0);
+        }
+      }
+    }
+  }
+}
+#endif
 
 // Write a small blob (CR path), then read it back and verify data.
 TEST_F(KvCacheClientTest, WriteCRThenRead) {

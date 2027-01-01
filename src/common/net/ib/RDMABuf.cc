@@ -42,38 +42,37 @@ void RDMABuf::Inner::deallocate(Inner *ptr) {
 }
 
 RDMABuf RDMABuf::allocate(size_t size, std::weak_ptr<RDMABufPool> pool) {
-  RDMABuf::Inner inner(std::move(pool), size);
-  if (inner.init() != 0) {
-    return RDMABuf();
-  }
-  return RDMABuf(std::shared_ptr<RDMABuf::Inner>(new RDMABuf::Inner(std::move(inner)), RDMABuf::Inner::deallocate));
+  auto inner = std::make_unique<Inner>(std::move(pool), size);
+  return inner->init() == 0 ? RDMABuf(inner.release()) : RDMABuf{};
 }
 
 RDMABuf RDMABuf::allocate(size_t size, int accessFlags) {
-  RDMABuf::Inner inner(size, accessFlags);
-  if (inner.init() != 0) {
-    return RDMABuf();
-  }
-  return RDMABuf(std::shared_ptr<RDMABuf::Inner>(new RDMABuf::Inner(std::move(inner)), RDMABuf::Inner::deallocate));
+  auto inner = std::make_shared<Inner>(size, accessFlags);
+  return inner->init() == 0 ? RDMABuf(std::move(inner)) : RDMABuf{};
 }
 
 RDMABuf RDMABuf::createFromUserBuffer(uint8_t *buf, size_t len) {
-  RDMABuf::Inner inner(buf, len);
-  if (inner.registerMemory() != 0) {
-    return RDMABuf();
-  }
-  return RDMABuf(std::shared_ptr<RDMABuf::Inner>(new RDMABuf::Inner(std::move(inner)), RDMABuf::Inner::deallocate));
+  auto inner = std::make_shared<Inner>(buf, len);
+  return inner->registerMemory() == 0 ? RDMABuf(std::move(inner)) : RDMABuf{};
+}
+
+RDMABuf RDMABuf::createFromDmaBuf(uint8_t *address,
+                                  size_t size,
+                                  int fd,
+                                  RDMAAffinity affinity,
+                                  std::shared_ptr<CudaContext> cuda) {
+  if (!address || !size || fd < 0 || !cuda || !affinity.allowed) return {};
+  auto inner = std::make_shared<Inner>(address, size);
+  inner->cuda = std::move(cuda);
+  inner->affinity = affinity;
+  return inner->registerMemory(fd) == 0 ? RDMABuf(std::move(inner)) : RDMABuf{};
 }
 
 RDMABuf::Inner::~Inner() {
   XLOGF(DBG, "RDMABuf free and deregister, ptr {}", (void *)ptr_);
-  for (auto &dev : IBDevice::all()) {
-    XLOGF_IF(FATAL, UNLIKELY(dev->id() >= IBDevice::kMaxDeviceCnt), "{} > {}", dev->id(), IBDevice::kMaxDeviceCnt);
-    auto mr = mrs_.at(dev->id());
-    if (mr) {
-      auto ret = dev->deregMemory(mr);
-      XLOGF_IF(DFATAL, UNLIKELY(ret != 0), "RDMABuf failed to dereg buffer {} ({} bytes)", (void *)ptr_, capacity_);
-    }
+  for (const auto &dev : devices_) {
+    auto ret = dev->deregMemory(mrs_[dev->id()]);
+    XLOGF_IF(DFATAL, UNLIKELY(ret != 0), "RDMABuf failed to dereg buffer {} ({} bytes)", (void *)ptr_, capacity_);
   }
   if (ptr_ && !userBuffer_) {
     rdmaBufMem.addSample(-capacity_);
@@ -84,34 +83,6 @@ RDMABuf::Inner::~Inner() {
 RDMABufMR RDMABuf::Inner::getMR(int dev) const {
   XLOGF_IF(FATAL, UNLIKELY((size_t)dev >= IBDevice::kMaxDeviceCnt), "{} >= {}", dev, IBDevice::kMaxDeviceCnt);
   return mrs_.at(dev);
-}
-
-bool RDMABuf::Inner::getRkeys(std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> &rkeys) const {
-  if (LIKELY(rkeysValid_)) {
-    rkeys = cachedRkeys_;
-    return true;
-  }
-  // Fallback: compute from MRs (should not happen after registerMemory succeeds).
-  size_t devs = 0;
-  for (auto &dev : IBDevice::all()) {
-    XLOGF_IF(FATAL,
-             UNLIKELY(dev->id() >= IBDevice::kMaxDeviceCnt || (devs++) >= IBDevice::kMaxDeviceCnt),
-             "{} >= {} || {} >= {}, {}",
-             dev->id(),
-             IBDevice::kMaxDeviceCnt,
-             devs,
-             IBDevice::kMaxDeviceCnt,
-             IBDevice::all().size());
-    auto mr = mrs_.at(dev->id());
-    if (!mr) {
-      return false;
-    }
-    rkeys[dev->id()] = RDMARemoteBuf::Rkey{
-        .rkey = mr->rkey,
-        .devId = dev->id(),
-    };
-  }
-  return true;
 }
 
 int RDMABuf::Inner::allocateMemory() {
@@ -128,29 +99,27 @@ int RDMABuf::Inner::allocateMemory() {
   return 0;
 }
 
-int RDMABuf::Inner::registerMemory() {
-  size_t devs = 0;
-  for (auto &dev : IBDevice::all()) {
-    XLOGF_IF(FATAL,
-             UNLIKELY(dev->id() >= IBDevice::kMaxDeviceCnt || (devs++) >= IBDevice::kMaxDeviceCnt),
-             "{} >= {} || {} >= {}, {}",
-             dev->id(),
-             IBDevice::kMaxDeviceCnt,
-             devs,
-             IBDevice::kMaxDeviceCnt,
-             IBDevice::all().size());
-    auto mr = dev->regMemory(ptr_, capacity_, accessFlags_);
+int RDMABuf::Inner::registerMemory(int dmaBuf) {
+  devices_.reserve(IBDevice::all().size());
+  for (const auto &dev : IBDevice::all()) {
+    auto id = dev->id();
+    if (!affinity.allows(id)) continue;
+    if (mrs_[id]) return -1;
+    // Never opt GPU writes into PCIe relaxed ordering.
+    int flags = cuda ? accessFlags_ & ~IBV_ACCESS_RELAXED_ORDERING : accessFlags_;
+    auto mr = dev->regMemory(ptr_, capacity_, flags, dmaBuf);
     if (!mr) {
+      if (cuda) continue;
       return -1;
     }
-    mrs_[dev->id()] = mr;
-    // Eagerly cache the rkey for this device.
-    cachedRkeys_[dev->id()] = RDMARemoteBuf::Rkey{
-        .rkey = mr->rkey,
-        .devId = dev->id(),
-    };
+    mrs_[id] = mr;
+    devices_.push_back(dev);
+    rkeys.insert(id, mr->rkey);
   }
-  rkeysValid_ = true;
+  if (cuda) {
+    affinity = affinity.registeredOn(rkeys.mask);
+    if (!affinity.allowed) return -1;
+  }
 
   XLOGF(DBG, "RDMABuf registered, ptr {}, capacity {}", (void *)ptr_, capacity_);
   return 0;

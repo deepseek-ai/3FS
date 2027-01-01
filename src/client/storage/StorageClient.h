@@ -293,6 +293,10 @@ concept OpType = std::is_base_of_v<OpBase<R>, T>;
 class IOBuffer : public folly::MoveOnly {
  public:
   uint8_t *data() const { return const_cast<uint8_t *>(rdmabuf.ptr()); }
+  uint8_t *address() const { return rdmabuf.address(); }
+  size_t offsetOf(const uint8_t *ptr) const { return rdmabuf.offsetOf(ptr); }
+  net::CudaContext *cuda() const { return rdmabuf.cuda(); }
+  net::RDMAAffinity affinity() const { return rdmabuf.affinity(); }
 
   size_t size() const { return rdmabuf.size(); }
 
@@ -304,7 +308,7 @@ class IOBuffer : public folly::MoveOnly {
   net::RDMARemoteBuf toRemoteBuf(size_t offset, size_t length) const { return rdmabuf.toRemoteBuf(offset, length); }
 
   IOBuffer(hf3fs::net::RDMABuf rdmabuf)
-      : rdmabuf(rdmabuf) {}
+      : rdmabuf(std::move(rdmabuf)) {}
 
  private:
   const hf3fs::net::RDMABuf rdmabuf;
@@ -340,13 +344,13 @@ class IOBase : public PointOpBase<IOResult>, folly::MoveOnly {
  public:
   uint32_t resultLen() const override { return result.lengthInfo ? *result.lengthInfo : 0; }
   size_t dataLen() const override { return length; }
-  uint8_t *dataEnd() const override { return data + length; }
+  uint8_t *dataEnd() const override { return reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(data) + length); }
   uint32_t numProcessedChunks() const override { return bool(result.lengthInfo); }
 
   net::RDMABuf rdmabuf(std::optional<uint32_t> length = {}) const {
     auto len = length.value_or(this->length);
-    if (!buffer || len > this->length || data < buffer->rdmabuf.ptr()) return net::RDMABuf{};
-    return buffer->rdmabuf.subrange(data - buffer->rdmabuf.ptr(), len);
+    if (!buffer || len > this->length) return {};
+    return buffer->subrange(buffer->offsetOf(data), len);
   }
 
   virtual bool validateDataRange() const {
@@ -365,7 +369,7 @@ class IOBase : public PointOpBase<IOResult>, folly::MoveOnly {
               "User data does not fall in the range of IO buffer {} (address {}, size {}): data address {}, "
               "length {}",
               fmt::ptr(this->buffer),
-              fmt::ptr(this->buffer->data()),
+              fmt::ptr(this->buffer->address()),
               this->buffer->size(),
               fmt::ptr(this->data),
               this->length);
@@ -388,6 +392,9 @@ class IOBase : public PointOpBase<IOResult>, folly::MoveOnly {
   bool inlineXmit;
 
   bool inlineOnly() const { return buffer == nullptr; }
+  net::RDMAAffinity affinity() const { return buffer ? buffer->affinity() : net::RDMAAffinity{}; }
+  net::CudaContext *cuda() const { return buffer ? buffer->cuda() : nullptr; }
+  bool canInline(bool small) const { return inlineOnly() || (small && !cuda()); }
 
   friend class ReadIO;
   friend class WriteIO;
@@ -447,12 +454,20 @@ class ReadIO : public IOBase {
       return 0;
     }
 
+    if (UNLIKELY(cuda() != nullptr)) {
+      setErrorCode(Status(StorageClientCode::kProtocolMismatch, "inline data for CUDA destination"));
+      return 0;
+    }
     uint32_t copyLen = std::min(len, this->length);
     std::memcpy(this->data, buffer, copyLen);
     return copyLen;
   }
 
   bool verifyChecksum(bool injectError = false) {
+    if (UNLIKELY(cuda() != nullptr)) {
+      setErrorCode(Status(StorageClientCode::kInvalidArg, "CUDA reads require batch verification"));
+      return false;
+    }
     if (this->data && this->result.lengthInfo && *this->result.lengthInfo > 0) {
       auto checksum = ChecksumInfo::create(this->result.checksum.type, this->data, *this->result.lengthInfo);
       if (FAULT_INJECTION_POINT(injectError, true, checksum != this->result.checksum)) {

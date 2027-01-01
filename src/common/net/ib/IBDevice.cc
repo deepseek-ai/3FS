@@ -786,9 +786,18 @@ Result<Void> IBDevice::updatePort(size_t portNum) const {
   return Void{};
 }
 
-ibv_mr *IBDevice::regMemory(void *addr, size_t length, int access) const {
+ibv_mr *IBDevice::regMemory(void *addr, size_t length, int access, int dmaBuf) const {
   auto begin = SteadyClock::now();
-  auto *mr = ibv_reg_mr(pd_.get(), addr, length, access);
+  ibv_mr *mr = nullptr;
+  if (dmaBuf < 0) {
+    mr = ibv_reg_mr(pd_.get(), addr, length, access);
+  } else {
+#if HF3FS_ENABLE_GDR
+    mr = ibv_reg_dmabuf_mr(pd_.get(), 0, length, reinterpret_cast<uintptr_t>(addr), dmaBuf, access);
+#else
+    errno = EOPNOTSUPP;
+#endif
+  }
   if (UNLIKELY(!mr)) {
     XLOGF(CRITICAL,
           "IBDevice {} failed to reg_mr, addr {}, length {}, access {}, errno {}",

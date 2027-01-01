@@ -39,7 +39,7 @@ src/client/kvcache/lib/
 
 The release (`libhf3fs_kvcache.so`) ships `KvCacheLib.h`, `SmallBytesKey.h` and
 `KvCacheExport.h` (`HF3FS_KVCACHE_API`, which marks the exported API) in a flat `include/`
-directory. `IoBufHandle` is opaque there: obtain it from `register_io_buf()` /
+directory. `IoBufHandle` is opaque there: obtain it from `register_io_buf()` or `register_cuda_buf()` and
 `sub_slice()` and pass the `shared_ptr` back. `IoBufHandle.h` and its helpers are in-tree only
 (they need internal headers and hidden symbols).
 
@@ -104,6 +104,111 @@ auto table = std::move(*client->open_table("test_table"));  // any name; same na
 // Same API, data stored in memory. No IB/net/mgmtd needed.
 // Thread-safe via folly::ConcurrentHashMap; reads use parallel memcpy.
 ```
+
+## NVIDIA GPUDirect RDMA
+
+See the [design document](../../../../docs/design/kvcache-gdr.md) for registration
+lifetime, HCA selection, CUDA visibility and EC recovery.
+
+The optional GDR path is for a Linux x86-64 process that owns a CUDA allocation **and** has
+direct access to the storage RDMA fabric. It does not use FUSE, a proxy, CUDA IPC,
+or a host bounce buffer. Storage servers need the same vnext remote-key decoder,
+not CUDA. Deploy the updated binaries together if an endpoint has more than four HCAs.
+
+### Build and deployment
+
+```sh
+cmake -S . -B build-gdr -G Ninja -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DHF3FS_ENABLE_GDR=ON -DHF3FS_BUILD_BENCHMARKS=ON -DHF3FS_ALLOCATOR_MODE=DEFAULT
+cmake --build build-gdr --target hf3fs_kvcache_shared benchmark_kvcache_gdr test_kvcache_client
+tools/collect-kvcache-libs.sh build-gdr
+```
+
+- `HF3FS_ENABLE_GDR` defaults to OFF. OFF does not require CUDA headers, nvcc, a driver or a GPU.
+  The registration API returns an unsupported status. ON requires CUDA Toolkit 12.8+ and
+  libibverbs with `ibv_reg_dmabuf_mr`. The build embeds compute_80 PTX, not a CUDA runtime
+  dependency in the SDK. Use a driver that supports that toolkit's PTX, a compute capability
+  8.0+ discrete NVIDIA GPU, PCIe DMA-BUF export, and an HCA/provider that can import it.
+  Mixed CPU/GPU C2C and PCIe ordering domains are not supported.
+- Expose the GPU, verbs devices and PCI topology in sysfs. The launcher's `device_filter`
+  limits the candidate set (up to 16 HCAs). Each registration selects HCAs under the same
+  PCI root, prefers the shortest path and excludes failed registrations. A CUDA buffer cannot
+  fall back to TCP or inline. No eligible HCA, unsupported allocation, missing driver,
+  unavailable visibility guarantee, and workspace exhaustion are errors.
+- Leave `storage.chunk_checksum_type` at CRC32C. The table's `enable_checksum_on_read`
+  controls read verification. CUDA visibility is independent of that setting. The normal
+  `storage.enable_batch_read_rdma_pull` selects Pull vs default Push. The settings
+  for inline thresholds still apply to host data and metadata, never GPU payloads.
+- The SDK registers the application-owned pool once. It may allocate temporary registered
+  GPU memory for EC padding, parity and recovery. The pool caches up to 256 MiB per live
+  context per client, including leased workspaces. Under pressure a request can fail;
+  reduce the batch or concurrency. This limit is not a reservation at registration.
+
+### Ownership and ordering
+
+Call `register_cuda_buf` with the allocation's owning context current, after the
+real client is running. Both base and size must be host-page aligned. Use an RDMA-capable
+device allocation such as `cudaMalloc`; managed memory and host pointers are not accepted.
+Only export a single fully mapped range; do not remap, migrate, or free it while registered.
+The SDK enables synchronous memory operation semantics on the allocation. Slices can have
+arbitrary offsets and lengths. They share the registration, not ownership of the allocation.
+Do not pass device pointers to `register_io_buf`. A CUDA handle is local to its creating
+client. In NUMA mode supply the active CPU executor index as for host buffers.
+
+```cpp
+// client, table and key are initialized as above. The engine owns devicePool and stream.
+auto pool = client->register_cuda_buf(devicePool, poolBytes, /*numa_node=*/-1);
+if (!pool) return pool.error();
+auto block = client->sub_slice(**pool, offset, bytes);
+if (!block) return Status{.code_ = 1, .message = "invalid slice"};
+
+// Finish all producer work first (e.g. wait on a CUDA event from stream).
+WriteRequest write{.key = key, .buf = block, .dataLength = bytes};
+auto written = table->write(&write, 1, 0);
+if (!written.front()) return written.front();
+
+// The destination must be idle. Do not race a running kernel with the read.
+ReadRequest read{.key = key, .buf = block, .dataLength = bytes};
+auto results = table->read(&read, 1, ReadOptions::withoutTouch(0));
+if (!results.front()) return results.front().error();
+// Now enqueue work on the owning GPU for results.front()->dataLength bytes.
+```
+
+Keep the source immutable through write completion. Do not read or reuse a destination
+until the blocking call returns; a failed read can leave partially written data.
+Successful reads only guarantee visibility to **subsequently submitted work on the owning GPU**.
+The SDK supports a single PCIe ordering domain and checks native owner ordering or performs
+a host flush on the owning CUDA context. Other ordering domains or concurrent consumers
+require synchronization outside the SDK. See the [CUDA memory API](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__MEM.html)
+and [GPUDirect ordering](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html).
+
+An RPC timeout is not a deadline for reclaiming memory. The client waits for posted
+Pull work and fences failed one-sided transfers before allowing reuse. If the provider
+cannot isolate a failed QP, a call can outlive its timeout. Stop IO and registration before
+shutdown. Release **all** request objects, slices and pool handles before freeing memory
+or destroying its CUDA context. The SDK never frees the user's allocation.
+
+### Validation
+
+Use a disposable test cluster. `HF3FS_TEST_GDR=1` explicitly enables the GPU test,
+which requires a matching GPU/HCA rather than silently skipping missing capabilities.
+The benchmark writes and removes fresh random keys in a **dedicated test table**.
+Failed runs can leave test keys; do not benchmark against production data.
+
+```sh
+build-gdr/tests/test_kvcache_client --gtest_filter='GdrAlgorithms.*:GdrTopology.*'
+HF3FS_TEST_GDR=1 build-gdr/tests/test_kvcache_client --gtest_filter='KvCacheClientTest.GPUDirectRoundTrip'
+build-gdr/bin/benchmark_kvcache_gdr launcher.toml test_table host 114688 16 100
+build-gdr/bin/benchmark_kvcache_gdr launcher.toml test_table gdr 114688 16 100
+```
+
+Both benchmark modes start writes with device data and finish reads with device data.
+The host baseline includes pinned D2H/H2D transfers; full byte verification, setup,
+one warmup round and removal are outside the timing window. The host stride accommodates
+EC layouts with m <= k. Reported P50/P99 are blocking **batch** latencies, not TTFT.
+Use identical placement, checksum, access mode, read protocol and batch size in each
+comparison. Record GPU/HCA topology and retry counters; these numbers alone do not
+establish the absence of staging or inference interference.
 
 ## Configuration
 
@@ -296,8 +401,8 @@ host process; the SDK does not install crash handlers.
 - **Timeout & ReadOptions**: `uint64_t timeout_us` in microseconds on all IO methods (`0` means use internal default). `read` accepts `ReadOptions{timeout_us, mode}` where `ReadMode::WITHOUT_TOUCH` skips updating blob access timestamps and access counts on storage (while `ReadMode::NORMAL` updates them as usual).
 - **Table**: `open_table(name)` returns a lightweight `KvCacheLibTable` (the client + the name), so a client serves any number of tables. Opening fails fast if the table is not in the current table configs; each IO call still resolves the table, so handles follow hot updates.
 - **UserInfo**: uses default `flat::UserInfo{}` at construction time; not exposed in public API.
-- **IoBufHandle**: forward-declared (opaque) in `KvCacheLib.h`, defined in the in-tree `IoBufHandle.h` (wraps `net::RDMABuf`). Register large buffers at startup with `register_io_buf()`, slice zero-cost sub-regions for IO with `sub_slice()`.
-- **EC buffer sizing**: `dataLength` is actual data size; `buf.size()` must be >= `dataLength * (k+m) / k` to hold parity.
+- **IoBufHandle**: forward-declared (opaque) in `KvCacheLib.h`, defined in the in-tree `IoBufHandle.h` (wraps `net::RDMABuf`). Register large buffers at startup with `register_io_buf()` or `register_cuda_buf()`, slice zero-cost sub-regions for IO with `sub_slice()`.
+- **EC buffer sizing**: `dataLength` is actual data size; a host buffer needs `ceil(dataLength/k) * (k+m)` bytes. A CUDA slice needs `dataLength` bytes.
 - **Zero-length blobs**: `dataLength = 0` writes a metadata-only blob (MetaChunk only, no data chunk).
   `WriteRequest.buf` / `ReadRequest.buf` may be `nullptr`; a read returns `ReadResponse.dataLength == 0`.
   Note `ReadRequest.dataLength` is ignored by the RDMA implementation (the length comes from the

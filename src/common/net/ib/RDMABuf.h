@@ -4,6 +4,7 @@
 #include <array>
 #include <asm-generic/errno-base.h>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -18,7 +19,7 @@
 #include <folly/futures/detail/Types.h>
 #include <folly/io/IOBufQueue.h>
 #include <folly/logging/xlog.h>
-#include <gtest/gtest_prod.h>
+#include <folly/small_vector.h>
 #include <infiniband/verbs.h>
 #include <map>
 #include <memory>
@@ -38,36 +39,36 @@ namespace hf3fs::net {
 using RDMABufMR = ibv_mr *;
 
 class RDMARemoteBuf {
-  struct Rkey {
-    uint32_t rkey = 0;
-    int devId = -1;
+ public:
+  // Device IDs need not be contiguous. A zero rkey is valid; the bitmap is
+  // the sole source of presence. No allocation or device scan on lookup.
+  struct Keys {
+    uint16_t mask = 0;
+    std::array<uint32_t, IBDevice::kMaxDeviceCnt> values{};
 
-    bool operator==(const Rkey &) const = default;
+    bool insert(unsigned dev, uint32_t key) {
+      auto bit = RDMAAffinity::bit(dev);
+      if (!bit || (mask & bit)) return false;
+      mask |= bit;
+      values[dev] = key;
+      return true;
+    }
+
+    bool operator==(const Keys &) const = default;
   };
 
- public:
-  RDMARemoteBuf()
-      : addr_(0),
-        length_(0),
-        rkeys_() {}
-
-  RDMARemoteBuf(uint64_t addr, size_t length, std::array<Rkey, IBDevice::kMaxDeviceCnt> rkeys)
+  RDMARemoteBuf() = default;
+  RDMARemoteBuf(uint64_t addr, size_t length, const Keys &keys)
       : addr_(addr),
         length_(length),
-        rkeys_(rkeys) {}
-
-  ~RDMARemoteBuf() = default;
+        keys_(keys) {}
 
   uint64_t addr() const { return addr_; }
   size_t size() const { return length_; }
 
   std::optional<uint32_t> getRkey(int devId) const {
-    for (auto &rkey : rkeys_) {
-      if (rkey.devId == devId) {
-        return rkey.rkey;
-      }
-    }
-    return std::nullopt;
+    if (!(keys_.mask & RDMAAffinity::bit(devId))) return std::nullopt;
+    return keys_.values[devId];
   }
 
   bool advance(size_t len) {
@@ -87,7 +88,7 @@ class RDMARemoteBuf {
   }
 
   RDMARemoteBuf subrange(size_t offset, size_t len) const {
-    if (UNLIKELY(offset + len > length_)) {
+    if (UNLIKELY(offset > length_ || len > length_ - offset)) {
       return RDMARemoteBuf();
     }
     RDMARemoteBuf remote = *this;
@@ -120,20 +121,16 @@ class RDMARemoteBuf {
 
   bool operator==(const RDMARemoteBuf &o) const = default;
 
-  auto &rkeys() { return rkeys_; }
-  const auto &rkeys() const { return rkeys_; }
+  const Keys &keys() const { return keys_; }
 
  private:
-  friend class RDMABuf;
-  FRIEND_TEST(TestRDMARemoteBuf, Basic);
-  FRIEND_TEST(TestIBSocket, RDMAFailure);
-
-  uint64_t addr_;
-  uint64_t length_;
-  std::array<Rkey, IBDevice::kMaxDeviceCnt> rkeys_;
+  uint64_t addr_ = 0;
+  uint64_t length_ = 0;
+  Keys keys_;
 };
 
 class RDMABufPool;
+class CudaContext;
 
 class RDMABuf {
  public:
@@ -159,14 +156,25 @@ class RDMABuf {
   explicit operator bool() const { return valid(); }
   auto raw() const { return buf_.get(); }
 
-  const uint8_t *ptr() const { return begin_; }
-  uint8_t *ptr() { return begin_; }
+  // An RDMA address is not necessarily CPU-accessible.
+  uint8_t *address() const { return begin_; }
+  bool isCuda() const { return buf_ && buf_->cuda; }
+  CudaContext *cuda() const { return buf_ ? buf_->cuda.get() : nullptr; }
+  RDMAAffinity affinity() const { return buf_ ? buf_->affinity : RDMAAffinity{}; }
+  const uint8_t *ptr() const {
+    XLOGF_IF(FATAL, UNLIKELY(isCuda()), "CPU access to a CUDA buffer");
+    return begin_;
+  }
+  uint8_t *ptr() { return const_cast<uint8_t *>(std::as_const(*this).ptr()); }
 
   size_t capacity() const { return buf_ ? buf_->capacity() : 0; }
   size_t size() const { return length_; }
   bool empty() const { return size() == 0; }
 
-  bool contains(const uint8_t *data, uint32_t len) const { return ptr() <= data && data + len <= ptr() + capacity(); }
+  size_t offsetOf(const uint8_t *data) const {
+    return reinterpret_cast<uintptr_t>(data) - reinterpret_cast<uintptr_t>(begin_);
+  }
+  bool contains(const uint8_t *data, size_t len) const { return len <= length_ && offsetOf(data) <= length_ - len; }
 
   void resetRange() {
     if (LIKELY(buf_ != nullptr)) {
@@ -179,7 +187,7 @@ class RDMABuf {
     if (UNLIKELY(n > size())) {
       return false;
     }
-    begin_ += n;
+    begin_ = reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(begin_) + n);
     length_ -= n;
     return true;
   }
@@ -192,10 +200,10 @@ class RDMABuf {
   }
 
   RDMABuf subrange(size_t offset, size_t length) const {
-    if (UNLIKELY(offset + length > size())) {
+    if (UNLIKELY(offset > size() || length > size() - offset)) {
       return RDMABuf();
     }
-    return RDMABuf(buf_, begin_ + offset, length);
+    return RDMABuf(buf_, reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(begin_) + offset), length);
   }
 
   RDMABuf first(size_t length) const { return subrange(0, length); }
@@ -218,7 +226,7 @@ class RDMABuf {
   }
 
   bool tryExtend(const RDMABuf &next) {
-    if (UNLIKELY(!buf_ || buf_ != next.buf_ || begin_ + length_ != next.begin_)) {
+    if (UNLIKELY(!buf_ || buf_ != next.buf_ || offsetOf(next.begin_) != length_)) {
       return false;
     }
     length_ += next.length_;
@@ -232,24 +240,15 @@ class RDMABuf {
     return buf_->getMR(dev);
   }
 
-  RDMARemoteBuf toRemoteBuf() const {
-    std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> rkeys;
-    if (UNLIKELY(!buf_)) {
-      return RDMARemoteBuf();
-    }
-    XLOGF_IF(FATAL, !buf_->getRkeys(rkeys), "Failed to get rkeys");
-    return RDMARemoteBuf((uint64_t)begin_, length_, rkeys);
-  }
+  RDMARemoteBuf toRemoteBuf() const { return toRemoteBuf(0, length_); }
 
   // Compute a remote buffer for a subrange without creating an intermediate RDMABuf
   // (avoids shared_ptr atomic refcount increment/decrement).
   RDMARemoteBuf toRemoteBuf(size_t offset, size_t length) const {
-    if (UNLIKELY(!buf_) || UNLIKELY(offset + length > size())) {
+    if (UNLIKELY(!buf_) || UNLIKELY(offset > size() || length > size() - offset)) {
       return RDMARemoteBuf();
     }
-    std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> rkeys;
-    XLOGF_IF(FATAL, !buf_->getRkeys(rkeys), "Failed to get rkeys");
-    return RDMARemoteBuf((uint64_t)(begin_ + offset), length, rkeys);
+    return RDMARemoteBuf(reinterpret_cast<uintptr_t>(begin_) + offset, length, buf_->rkeys);
   }
 
   operator RDMARemoteBuf() { return toRemoteBuf(); }
@@ -264,6 +263,7 @@ class RDMABuf {
 
  private:
   friend class RDMABufPool;
+  friend class CudaContext;
 
   class Inner : folly::MoveOnly {
    public:
@@ -289,26 +289,18 @@ class RDMABuf {
           accessFlags_(kAccessFlags),
           userBuffer_(true) {}
 
-    Inner(Inner &&o)
-        : pool_(std::move(o.pool_)),
-          ptr_(std::exchange(o.ptr_, nullptr)),
-          capacity_(std::exchange(o.capacity_, 0)),
-          mrs_(std::exchange(o.mrs_, std::array<RDMABufMR, IBDevice::kMaxDeviceCnt>())),
-          accessFlags_(o.accessFlags_),
-          userBuffer_(std::exchange(o.userBuffer_, false)),
-          cachedRkeys_(o.cachedRkeys_),
-          rkeysValid_(std::exchange(o.rkeysValid_, false)) {}
-
     ~Inner();
 
     static void deallocate(Inner *ptr);
 
     int init();
     int allocateMemory();
-    int registerMemory();
+    int registerMemory(int dmaBuf = -1);
 
     RDMABufMR getMR(int dev) const;
-    bool getRkeys(std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> &rkeys) const;
+    std::shared_ptr<CudaContext> cuda;
+    RDMAAffinity affinity;
+    RDMARemoteBuf::Keys rkeys;
 
     const uint8_t *ptr() const { return ptr_; }
     uint8_t *ptr() { return ptr_; }
@@ -321,9 +313,7 @@ class RDMABuf {
     std::array<RDMABufMR, IBDevice::kMaxDeviceCnt> mrs_;
     int accessFlags_;
     bool userBuffer_;
-    // Cached rkeys computed eagerly in registerMemory() to avoid per-IO recomputation.
-    std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDeviceCnt> cachedRkeys_{};
-    bool rkeysValid_ = false;
+    folly::small_vector<IBDevice::Ptr, 4> devices_;
   };
 
   static RDMABuf allocate(size_t size, std::weak_ptr<RDMABufPool> pool);
@@ -346,6 +336,12 @@ class RDMABuf {
   static RDMABuf createFromUserBuffer(uint8_t *buf, size_t len);
 
  private:
+  static RDMABuf createFromDmaBuf(uint8_t *address,
+                                  size_t size,
+                                  int fd,
+                                  RDMAAffinity affinity,
+                                  std::shared_ptr<CudaContext> cuda);
+
   std::shared_ptr<Inner> buf_;
   uint8_t *begin_;
   size_t length_;
@@ -406,20 +402,15 @@ class RDMABufPool : public std::enable_shared_from_this<RDMABufPool>, folly::Mov
 template <>
 struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
   static constexpr auto serialize(const net::RDMARemoteBuf &buf, auto &out) {
-    uint8_t len = 0;
-    for (auto &rkey : buf.rkeys()) {
-      if (rkey.devId == -1) {
-        break;
-      } else {
-        ++len;
-      }
+    // Serde prepends fields; visit set bits in reverse to emit ascending IDs.
+    const auto &keys = buf.keys();
+    for (auto mask = keys.mask; mask;) {
+      int id = std::bit_width(mask) - 1;
+      serde::serialize(id, out);
+      serde::serialize(keys.values[id], out);
+      mask ^= net::RDMAAffinity::bit(id);
     }
-
-    for (int8_t i = len - 1; i >= 0; --i) {
-      serde::serialize(buf.rkeys()[i].devId, out);
-      serde::serialize(buf.rkeys()[i].rkey, out);
-    }
-    serde::serialize(len, out);
+    serde::serialize(uint8_t(std::popcount(keys.mask)), out);
 
     serde::serialize(buf.size(), out);
     serde::serialize(buf.addr(), out);
@@ -431,19 +422,22 @@ struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(addr, in));
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(size, in));
 
-    int8_t len;
+    uint8_t len;
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(len, in));
-
-    auto rkeys = buf.rkeys();
-    for (auto &rkey : rkeys) {
-      if (len-- > 0) {
-        RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey.rkey, in));
-        RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey.devId, in));
-      } else {
-        rkey.devId = -1;
+    if (len > net::IBDevice::kMaxDeviceCnt || size > UINT64_MAX - addr) {
+      return makeError(StatusCode::kInvalidArg, "invalid RDMA descriptor");
+    }
+    net::RDMARemoteBuf::Keys keys;
+    for (unsigned i = 0; i < len; ++i) {
+      uint32_t rkey;
+      int devId;
+      RETURN_AND_LOG_ON_ERROR(serde::deserialize(rkey, in));
+      RETURN_AND_LOG_ON_ERROR(serde::deserialize(devId, in));
+      if (!keys.insert(devId, rkey)) {
+        return makeError(StatusCode::kInvalidArg, "invalid or duplicate RDMA device");
       }
     }
-    buf = net::RDMARemoteBuf(addr, size, rkeys);
+    buf = net::RDMARemoteBuf(addr, size, keys);
     return Void{};
   }
 
@@ -458,16 +452,14 @@ struct ::hf3fs::serde::SerdeMethod<::hf3fs::net::RDMARemoteBuf> {
       out.key("rkeys");
       out.arrayBegin();
       {
-        for (auto &rkey : buf.rkeys()) {
-          if (rkey.devId == -1) {
-            break;
-          }
-
+        const auto &keys = buf.keys();
+        for (auto mask = keys.mask; mask; mask &= mask - 1) {
+          int id = std::countr_zero(mask);
           auto start = out.tableBegin(false);
           out.key("rkey");
-          serde::serialize(rkey.rkey, out);
+          serde::serialize(keys.values[id], out);
           out.key("devId");
-          serde::serialize(rkey.devId, out);
+          serde::serialize(id, out);
           out.tableEnd(start);
         }
       }

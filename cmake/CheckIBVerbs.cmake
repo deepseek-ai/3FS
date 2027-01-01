@@ -18,6 +18,17 @@ int main() {
     return ibv_query_gid_ex(nullptr, 1, 0, &entry, 0);
 }
 ]=] HF3FS_HAVE_IBV_QUERY_GID_EX)
+if(HF3FS_ENABLE_GDR)
+    check_cxx_source_compiles([=[
+#include <infiniband/verbs.h>
+int main() {
+    return ibv_reg_dmabuf_mr(nullptr, 0, 0, 0, -1, 0) != nullptr;
+}
+]=] HF3FS_HAVE_IBV_REG_DMABUF_MR)
+    if(NOT HF3FS_HAVE_IBV_REG_DMABUF_MR)
+        message(FATAL_ERROR "HF3FS_ENABLE_GDR requires libibverbs with ibv_reg_dmabuf_mr")
+    endif()
+endif()
 cmake_pop_check_state()
 
 if(NOT TARGET hf3fs::ibverbs)

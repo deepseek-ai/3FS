@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <vector>
 
 #include "IErasureCode.h"
 #include "common/utils/Result.h"
@@ -80,6 +82,10 @@ class IsalErasureCodeHelper {
                            uint32_t numFragments,
                            uint32_t blockSize,
                            uint8_t *outputBuffer);
+
+  // Row-major GF(256) coefficients for backends that operate on non-host buffers.
+  std::span<const uint8_t> parityMatrix() const { return {encodeMatrix_.get() + k_ * k_, k_ * m_}; }
+  Result<std::vector<uint8_t>> decodeMatrix(std::span<const uint32_t> selected) const;
 
   uint32_t k() const { return k_; }
   uint32_t m() const { return m_; }
