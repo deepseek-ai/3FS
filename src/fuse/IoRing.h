@@ -234,10 +234,11 @@ class IoRing : public std::enable_shared_from_this<IoRing> {
         shm_(std::move(shm)),
         userInfo_(ui),
         forRead_(read) {
+    auto semEnd = (uintptr_t)(sqeSection + entries) + sizeof(sem_t);
     XLOGF_IF(FATAL,
-             (uintptr_t)(sqeSection + entries + sizeof(sem_t)) > (uintptr_t)(buf + size),
+             semEnd > (uintptr_t)(buf + size),
              "sem has a bad address {}, after whole shm starts at {} with {} bytes",
-             (void *)(sqeSection + entries + sizeof(sem_t)),
+             (void *)semEnd,
              (void *)buf,
              size);
     auto sem = (sem_t *)(sqeSection + entries);
