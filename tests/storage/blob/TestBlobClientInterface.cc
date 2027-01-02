@@ -1559,6 +1559,37 @@ TEST_F(BlobClientTestBase, DirectWriteEC) {
   ASSERT_EQ(crBlobs, expectedCR) << fmt::format("actual CR {}", fmt::join(crBlobs.begin(), crBlobs.end(), ", "));
 }
 
+// Characterize consecutive independent writes, not retries of one transaction.
+TEST_F(BlobClientTestBase, DirectWriteECRepeatedFullOverwrite) {
+  const auto chunkSize = ecData_ << 20;
+  const auto chainId = crChains_[0];
+  for (bool optimistic : {false, true}) {
+    SCOPED_TRACE(fmt::format("optimistic={}", optimistic));
+    blobClientConfig_.set_direct_write_ec_optimistic(optimistic);
+    const auto blobId = storage::ChunkId(0, optimistic ? 2 : 1);
+    for (int generation = 1; generation <= 4; ++generation) {
+      SCOPED_TRACE(fmt::format("generation={}", generation));
+      std::vector<uint8_t> buf(chunkSize, static_cast<uint8_t>(generation));
+      write(blobClient_.get(), chainId, blobId, 0, buf, chunkSize, WRITE_NO_SPLIT | WRITE_NO_FAULT_INJECTION);
+      verifyRead(blobClient_.get(), chainId, blobId, buf);
+
+      auto blobs = folly::coro::blockingWait(blobClient_->listBlobs(chainId, {0, 0}, {0, 100}, 100));
+      ASSERT_OK(blobs);
+      bool found = false;
+      for (const auto &blob : blobs->blobs) {
+        if (blob.blobId == blobId) {
+          ASSERT_FALSE(found);
+          found = true;
+          const bool expectEC = generation % 2 == 1;
+          EXPECT_EQ(blob.blobMeta.has_value(), expectEC);
+          EXPECT_EQ(blob.data.has_value(), !expectEC);
+        }
+      }
+      ASSERT_TRUE(found);
+    }
+  }
+}
+
 // With direct_write_ec_optimistic=false every direct EC write takes the legacy
 // readCR-first path and must produce the same end states as the optimistic default.
 TEST_F(BlobClientTestBase, DirectWriteECOptimisticDisabled) {
