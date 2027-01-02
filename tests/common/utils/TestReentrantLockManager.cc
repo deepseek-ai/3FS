@@ -1,8 +1,10 @@
+#include <atomic>
 #include <chrono>
 #include <folly/logging/xlog.h>
 #include <gtest/gtest.h>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "common/utils/ReentrantLockManager.h"
 
@@ -109,6 +111,76 @@ TEST(TestReentrantLockManager, FairSharedLock) {
 
     ASSERT_NEAR(elapsed.count(), 200, 50);
   });
+}
+
+TEST(TestReentrantLockManager, ReadLockWaitSurvivesShardMapRehash) {
+  ReentrantLockManager lockManager;
+  lockManager.init(/*shardsNum=*/1);
+
+  auto holder = lockManager.writeLock(1);
+  std::atomic<bool> waiterEntered{false};
+  std::atomic<bool> waiterAcquired{false};
+
+  std::jthread waiter([&] {
+    waiterEntered.store(true, std::memory_order_release);
+    auto readGuard = lockManager.readLock(1);
+    waiterAcquired.store(readGuard.readLocked(), std::memory_order_release);
+  });
+
+  while (!waiterEntered.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
+  std::this_thread::sleep_for(30ms);
+
+  {
+    std::vector<ReentrantLockManager::LockGuard> otherLocks;
+    otherLocks.reserve(128);
+    for (uint64_t k = 2; k < 130; ++k) {
+      otherLocks.push_back(lockManager.writeLock(k));
+    }
+  }
+
+  holder.unlock();
+  waiter.join();
+
+  ASSERT_TRUE(waiterAcquired.load(std::memory_order_acquire));
+  auto verify = lockManager.tryWriteLock(1);
+  ASSERT_TRUE(verify.writeLocked());
+}
+
+TEST(TestReentrantLockManager, WriteLockWaitSurvivesShardMapRehash) {
+  ReentrantLockManager lockManager;
+  lockManager.init(/*shardsNum=*/1);
+
+  auto holder = lockManager.readLock(1);
+  std::atomic<bool> waiterEntered{false};
+  std::atomic<bool> waiterAcquired{false};
+
+  std::jthread waiter([&] {
+    waiterEntered.store(true, std::memory_order_release);
+    auto writeGuard = lockManager.writeLock(1);
+    waiterAcquired.store(writeGuard.writeLocked(), std::memory_order_release);
+  });
+
+  while (!waiterEntered.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
+  std::this_thread::sleep_for(30ms);
+
+  {
+    std::vector<ReentrantLockManager::LockGuard> otherLocks;
+    otherLocks.reserve(128);
+    for (uint64_t k = 2; k < 130; ++k) {
+      otherLocks.push_back(lockManager.writeLock(k));
+    }
+  }
+
+  holder.unlock();
+  waiter.join();
+
+  ASSERT_TRUE(waiterAcquired.load(std::memory_order_acquire));
+  auto verify = lockManager.tryWriteLock(1);
+  ASSERT_TRUE(verify.writeLocked());
 }
 
 }  // namespace
