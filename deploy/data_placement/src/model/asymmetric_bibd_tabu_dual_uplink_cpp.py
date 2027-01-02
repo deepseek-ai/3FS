@@ -332,6 +332,9 @@ def parse_topology(topology_file: str) -> Tuple[List[str], Dict[str, List[str]]]
                 seen[name] = []
             if leaf not in seen[name]:
                 seen[name].append(leaf)
+    if not order:
+        raise ValueError(
+            f"topology file {topology_file!r} contains no valid leaf-switch entries")
     for name, leaves in seen.items():
         if len(leaves) not in (1, 2):
             raise ValueError(
@@ -348,6 +351,13 @@ def verify(result: DualUplinkResult, topology_file: str) -> List[str]:
     errors: List[str] = []
     order, per_machine = parse_topology(topology_file)
 
+    if result.v <= 0 or result.S <= 0 or result.G <= 0:
+        errors.append(
+            f"invalid header counts: v={result.v}, S={result.S}, G={result.G}")
+    if len(result.groups) != result.G:
+        errors.append(
+            f"expected {result.G} sub-groups, got {len(result.groups)}")
+
     # ---- Sanity: names and counts match C++ output ----
     if len(order) != result.v:
         errors.append(
@@ -360,13 +370,24 @@ def verify(result: DualUplinkResult, topology_file: str) -> List[str]:
                 f"machine order mismatch at index {i}: "
                 f"topology={name!r} vs C++={result.machine_names[i]!r}")
 
+    def _valid_sw(s: int) -> bool:
+        return 0 <= s < result.S and s < len(result.leaf_names)
+
     # ---- sw1/sw2 match topology (as sets, order-insensitive) ----
-    leaf_id: Dict[str, int] = {name: i for i, name in enumerate(result.leaf_names)}
     for i, name in enumerate(order):
         if i >= result.v:
             break
+        if i >= len(result.sw1) or i >= len(result.sw2):
+            errors.append(f"missing switch assignment for node {i} ({name!r})")
+            continue
         expected = per_machine[name]
         got_ids = [result.sw1[i], result.sw2[i]]
+        bad_ids = [s for s in got_ids if not _valid_sw(s)]
+        if bad_ids:
+            errors.append(
+                f"node {i} ({name!r}) has invalid switch id(s) {got_ids} "
+                f"(expected in [0, {result.S}))")
+            continue
         got_names = [result.leaf_names[s] for s in got_ids]
         # Single-homed reports sw1==sw2; dual reports two distinct.
         got_set = set(got_names)
@@ -390,17 +411,20 @@ def verify(result: DualUplinkResult, topology_file: str) -> List[str]:
                 errors.append(
                     f"node {i} in multiple groups: {seen_nodes[i]} and {g}")
             seen_nodes[i] = g
-    for i in range(result.v):
+    for i in range(max(0, result.v)):
         if i not in seen_nodes:
             errors.append(f"node {i} missing from partition")
 
     # ---- Per (group, switch) load <= CAP ----
     for g, nodes in enumerate(result.groups):
-        load = [0] * result.S
+        load = [0] * max(0, result.S)
         for i in nodes:
-            load[result.sw1[i]] += 1
-            if result.sw2[i] != result.sw1[i]:
-                load[result.sw2[i]] += 1
+            s1 = result.sw1[i] if 0 <= i < len(result.sw1) else -1
+            s2 = result.sw2[i] if 0 <= i < len(result.sw2) else -1
+            if _valid_sw(s1):
+                load[s1] += 1
+            if _valid_sw(s2) and s2 != s1:
+                load[s2] += 1
         for s, c in enumerate(load):
             if c > result.CAP:
                 errors.append(
@@ -409,13 +433,19 @@ def verify(result: DualUplinkResult, topology_file: str) -> List[str]:
 
     # ---- Per-node row degree == r; per-EC k; per (EC, switch) <= T ----
     for g, nodes in enumerate(result.groups):
-        col_members: Dict[int, List[int]] = {j: [] for j in range(result.b)}
+        col_members: Dict[int, List[int]] = {j: [] for j in range(max(0, result.b))}
         for i in nodes:
             rs = result.row_sets.get(i, [])
             if len(rs) != result.r:
                 errors.append(
                     f"group {g} node {i}: {len(rs)} EC groups, expected r={result.r}")
+            seen_ec: set[int] = set()
             for j in rs:
+                if j in seen_ec:
+                    errors.append(
+                        f"group {g} node {i}: duplicate EC id {j}")
+                    continue
+                seen_ec.add(j)
                 if not (0 <= j < result.b):
                     errors.append(
                         f"group {g} node {i}: EC id {j} out of range [0,{result.b})")
@@ -427,9 +457,12 @@ def verify(result: DualUplinkResult, topology_file: str) -> List[str]:
                     f"group {g} EC {j}: size={len(members)}, expected k={result.k}")
             sw_load: Dict[int, int] = {}
             for i in members:
-                sw_load[result.sw1[i]] = sw_load.get(result.sw1[i], 0) + 1
-                if result.sw2[i] != result.sw1[i]:
-                    sw_load[result.sw2[i]] = sw_load.get(result.sw2[i], 0) + 1
+                s1 = result.sw1[i] if 0 <= i < len(result.sw1) else -1
+                s2 = result.sw2[i] if 0 <= i < len(result.sw2) else -1
+                if _valid_sw(s1):
+                    sw_load[s1] = sw_load.get(s1, 0) + 1
+                if _valid_sw(s2) and s2 != s1:
+                    sw_load[s2] = sw_load.get(s2, 0) + 1
             for s, c in sw_load.items():
                 if c > result.T:
                     errors.append(
@@ -564,8 +597,10 @@ def write_html(result: DualUplinkResult, path: str, title: str = "") -> None:
     # Reserve some vertical margin per subplot; heavy y-axis (b tick labels).
     # Each matrix should be tall enough to read individual EC rows comfortably.
     row_height = max(340, min(780, 9 * b + 200))
-    # Generous inter-subplot gap so titles/axes don't crowd each other.
-    v_spacing = min(0.08, max(0.035, 0.28 / max(1, G)))
+    # Generous inter-subplot gap so titles/axes don't crowd each other, while
+    # respecting Plotly's 1 / (G - 1) upper bound when G >= 30.
+    max_v_spacing = 0.08 if G <= 1 else min(0.08, 0.85 / (G - 1))
+    v_spacing = min(max_v_spacing, max(0.035, 0.28 / max(1, G)))
     fig = make_subplots(
         rows=G, cols=1,
         subplot_titles=subplot_titles,
@@ -759,7 +794,7 @@ def main() -> int:
     logger.info("wrote CSV: %s", csv_path)
     logger.info("wrote HTML: %s", html_path)
 
-    return 0 if not errors and result.aggregate_violations == 0 else 1
+    return 0 if result.ok and not errors and result.aggregate_violations == 0 else 1
 
 
 if __name__ == "__main__":

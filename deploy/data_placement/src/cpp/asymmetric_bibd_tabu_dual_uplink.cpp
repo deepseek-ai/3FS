@@ -185,6 +185,10 @@ static Topo parse_topology(const std::string &path) {
   t.leaf_names = std::move(leaf_names);
   t.S = static_cast<int>(t.leaf_names.size());
   int V = static_cast<int>(t.machine_names.size());
+  if (V == 0 || t.S == 0) {
+    std::fprintf(stderr, "Topology file %s contains no valid leaf-switch entries\n", path.c_str());
+    std::exit(2);
+  }
   t.sw1.assign(V, -1);
   t.sw2.assign(V, -1);
   t.sw_nodes.assign(t.S, {});
@@ -1242,14 +1246,22 @@ static VerifyResult verify(const std::vector<std::vector<int>> &row_cols,
                           std::to_string(row_cols[i].size()));
   std::vector<int> col_cnt(b, 0);
   std::vector<std::vector<int>> col_rows(b);
-  for (int i = 0; i < static_cast<int>(row_cols.size()); ++i)
+  for (int i = 0; i < static_cast<int>(row_cols.size()); ++i) {
+    std::vector<int> seen_cols;
+    seen_cols.reserve(row_cols[i].size());
     for (int j : row_cols[i]) {
+      if (std::find(seen_cols.begin(), seen_cols.end(), j) != seen_cols.end()) {
+        vr.errors.push_back("Row " + std::to_string(i) + ": duplicate column " + std::to_string(j));
+        continue;
+      }
+      seen_cols.push_back(j);
       if (0 <= j && j < b) {
         ++col_cnt[j];
         col_rows[j].push_back(i);
       } else
         vr.errors.push_back("Row " + std::to_string(i) + ": column " + std::to_string(j) + " out of range");
     }
+  }
   for (int j = 0; j < b; ++j)
     if (col_cnt[j] != k)
       vr.errors.push_back("Column " + std::to_string(j) + ": expected " + std::to_string(k) + ", got " +
