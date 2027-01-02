@@ -652,11 +652,11 @@ Result<Void> TargetMap::updateRouting(std::shared_ptr<hf3fs::client::RoutingInfo
     }
   }
 
+  // Only the replica that serves the chain again commits its pending writes. Resync overwrites those of the others;
+  // committing them here can record a newer chain version than the serving replica did.
   for (auto &[targetId, target] : targets_) {
     if (previousStates.at(targetId).publicState == flat::PublicTargetState::LASTSRV && target.storageTarget &&
-        (target.publicState == flat::PublicTargetState::SERVING ||
-         target.publicState == flat::PublicTargetState::SYNCING ||
-         target.publicState == flat::PublicTargetState::WAITING)) {
+        target.publicState == flat::PublicTargetState::SERVING) {
       auto result = target.storageTarget->resetUncommitted(target.vChainId.chainVer);
       if (UNLIKELY(!result)) {
         XLOGF(ERR, "reset target {} uncommitted chunks failed: {}", targetId, result.error());
