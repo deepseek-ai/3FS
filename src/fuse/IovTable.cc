@@ -66,12 +66,12 @@ static Result<IovAttrs> parseKey(const char *key) {
       case 'r':
       case 'w': {  // is io ring
         auto i = atoll(dec.c_str() + 1);
-        // if (i < 0) {
-        //   return makeError(StatusCode::kInvalidArg, "invalid io depth set in shm key");
-        // }
+        if (i < 0 || i > std::numeric_limits<int>::max()) {
+          return makeError(StatusCode::kInvalidArg, "invalid io depth set in shm key");
+        }
         iova.isIoRing = true;
         iova.forRead = dec[0] == 'r';
-        iova.ioDepth = i;
+        iova.ioDepth = static_cast<int>(i);
         break;
       }
 
