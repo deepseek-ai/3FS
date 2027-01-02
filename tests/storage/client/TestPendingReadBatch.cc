@@ -49,6 +49,7 @@ class RecordingReadClient : public StorageClientImpl {
   };
   std::vector<Sent> sent;
   bool throwOnSend = false;
+  bool sendResult = true;
   folly::coro::Baton *holdSend = nullptr;
   std::function<void(const std::vector<ReadIO *> &)> complete;
   size_t active = 0;
@@ -70,6 +71,7 @@ class RecordingReadClient : public StorageClientImpl {
     if (holdSend) co_await *holdSend;
     if (complete) {
       complete(reads);
+      co_return sendResult;
     } else {
       for (auto read : reads) read->setResult(IOResult(read->length, ChunkVer(0), ChunkVer(0)));
     }
@@ -424,6 +426,121 @@ TEST_F(TestPendingReadBatch, ShutdownCancellationContextReachesMergedSender) {
   EXPECT_EQ(second.statusCode(), StorageClientCode::kRequestCanceled);
   ASSERT_EQ(client_.sent.size(), 1);
   EXPECT_EQ(client_.sent.front().reads.size(), 2);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_TRUE(client_.perServer().try_wait());
+    EXPECT_TRUE(client_.global().try_wait());
+  }
+}
+
+TEST_F(TestPendingReadBatch, CreatorInterruptionDoesNotCancelFollowerRead) {
+  client_.perServer().changeUsableTokens(0);
+  auto first = read();
+  auto second = read();
+  auto third = read();
+  auto a = context();
+  auto b = context();
+  auto c = context();
+  bool creatorStopping = false;
+  bool followerStopping = false;
+  client_.complete = [&](const std::vector<ReadIO *> &reads) {
+    auto *info = RequestInfo::get();
+    if (client_.sent.size() == 1) {
+      ASSERT_NE(info, nullptr);
+      EXPECT_TRUE(info->canceled());
+      for (auto read : reads) read->setErrorCode(Status(StorageClientCode::kRequestCanceled));
+      client_.sendResult = false;
+    } else {
+      EXPECT_TRUE(info == nullptr || !info->canceled());
+      for (auto read : reads) read->setResult(IOResult(read->length, ChunkVer(0), ChunkVer(0)));
+      client_.sendResult = true;
+    }
+  };
+  auto fa = [&] {
+    folly::ShallowCopyRequestContextScopeGuard guard(RequestInfo::token(),
+                                                     std::make_unique<ShutdownRead>(creatorStopping));
+    return client_.submit<ReadIO>(*a, {&first}, options_).scheduleOn(&executor_).start();
+  }();
+  auto fb = [&] {
+    folly::ShallowCopyRequestContextScopeGuard guard(RequestInfo::token(),
+                                                     std::make_unique<ShutdownRead>(followerStopping));
+    return client_.submit<ReadIO>(*b, {&second}, options_).scheduleOn(&executor_).start();
+  }();
+  auto fc = client_.submit<ReadIO>(*c, {&third}, options_).scheduleOn(&executor_).start();
+  executor_.drain();
+  ASSERT_FALSE(fa.isReady() || fb.isReady() || fc.isReady());
+  ASSERT_TRUE(client_.sent.empty());
+  creatorStopping = true;
+  client_.perServer().changeUsableTokens(4);
+  executor_.drain();
+  ASSERT_TRUE(fa.isReady() && fb.isReady() && fc.isReady());
+  std::move(fa).get();
+  std::move(fb).get();
+  std::move(fc).get();
+  EXPECT_EQ(first.statusCode(), StorageClientCode::kRequestCanceled);
+  EXPECT_TRUE(second.success());
+  EXPECT_TRUE(third.success());
+  ASSERT_EQ(client_.sent.size(), 3);
+  EXPECT_EQ(client_.sent[0].reads, (std::vector<ReadIO *>{&first, &second, &third}));
+  const bool orderNormal = client_.sent[1].reads == std::vector<ReadIO *>{&second} &&
+                           client_.sent[2].reads == std::vector<ReadIO *>{&third};
+  const bool orderSwapped = client_.sent[1].reads == std::vector<ReadIO *>{&third} &&
+                            client_.sent[2].reads == std::vector<ReadIO *>{&second};
+  EXPECT_TRUE(orderNormal || orderSwapped);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_TRUE(client_.perServer().try_wait());
+    EXPECT_TRUE(client_.global().try_wait());
+  }
+}
+
+TEST_F(TestPendingReadBatch, CreatorInterruptionDoesNotCancelFollowerMultiRead) {
+  client_.perServer().changeUsableTokens(0);
+  std::array<ReadIO, 1> firstIos{read()};
+  std::array<ReadIO, 2> secondIos{read(), read()};
+  auto first = client_.createMultiReadIO(firstIos);
+  auto second = client_.createMultiReadIO(secondIos);
+  auto a = context(StorageClient::MethodType::batchMultiRead);
+  auto b = context(StorageClient::MethodType::batchMultiRead);
+  bool creatorStopping = false;
+  bool followerStopping = false;
+  client_.complete = [&](const std::vector<ReadIO *> &reads) {
+    auto *info = RequestInfo::get();
+    if (client_.sent.size() == 1) {
+      ASSERT_NE(info, nullptr);
+      EXPECT_TRUE(info->canceled());
+      for (auto read : reads) read->setErrorCode(Status(StorageClientCode::kRequestCanceled));
+      client_.sendResult = false;
+    } else {
+      ASSERT_NE(info, nullptr);
+      EXPECT_FALSE(info->canceled());
+      for (auto read : reads) read->setResult(IOResult(read->length, ChunkVer(0), ChunkVer(0)));
+      client_.sendResult = true;
+    }
+  };
+  auto fa = [&] {
+    folly::ShallowCopyRequestContextScopeGuard guard(RequestInfo::token(),
+                                                     std::make_unique<ShutdownRead>(creatorStopping));
+    return client_.submit<MultiReadIO>(*a, {&first}, options_).scheduleOn(&executor_).start();
+  }();
+  auto fb = [&] {
+    folly::ShallowCopyRequestContextScopeGuard guard(RequestInfo::token(),
+                                                     std::make_unique<ShutdownRead>(followerStopping));
+    return client_.submit<MultiReadIO>(*b, {&second}, options_).scheduleOn(&executor_).start();
+  }();
+  executor_.drain();
+  ASSERT_FALSE(fa.isReady() || fb.isReady());
+  ASSERT_TRUE(client_.sent.empty());
+  creatorStopping = true;
+  client_.perServer().changeUsableTokens(4);
+  executor_.drain();
+  ASSERT_TRUE(fa.isReady() && fb.isReady());
+  std::move(fa).get();
+  std::move(fb).get();
+  EXPECT_EQ(firstIos[0].statusCode(), StorageClientCode::kRequestCanceled);
+  EXPECT_TRUE(secondIos[0].success());
+  EXPECT_TRUE(secondIos[1].success());
+  ASSERT_EQ(client_.sent.size(), 2);
+  EXPECT_EQ(client_.sent[0].reads, (std::vector<ReadIO *>{&firstIos[0], &secondIos[0], &secondIos[1]}));
+  EXPECT_EQ(client_.sent[1].reads, (std::vector<ReadIO *>{&secondIos[0], &secondIos[1]}));
   for (int i = 0; i < 4; ++i) {
     EXPECT_TRUE(client_.perServer().try_wait());
     EXPECT_TRUE(client_.global().try_wait());

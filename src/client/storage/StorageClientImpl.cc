@@ -1702,7 +1702,32 @@ CoTask<bool> StorageClientImpl::submitReadBatch(ClientRequestContext &requestCtx
     co_await sendPendingReadBatch(requestCtx, perServer.semaphore, queue, enqueueResult.batch);
   }
   co_await enqueueResult.batch->done;
-  co_return enqueueResult.batch->result.value();
+  const bool result = enqueueResult.batch->result.value();
+  if (queue && !enqueueResult.sender && !result) {
+    const auto token = co_await folly::coro::co_current_cancellation_token;
+    auto *reqInfo = RequestInfo::get();
+    if (!token.isCancellationRequested() && !(reqInfo && reqInfo->canceled())) {
+      std::vector<ReadIO *> canceledReads;
+      size_t retryBytes = 0;
+      for (auto read : reads) {
+        if (read->statusCode() == StorageClientCode::kRequestCanceled) {
+          canceledReads.push_back(read);
+          retryBytes += read->length;
+        }
+      }
+      if (!canceledReads.empty()) {
+        for (auto read : canceledReads) read->resetResult();
+        auto retryBatch = std::make_shared<ReadQueue::Batch>(params, node.toUnderType(), maxOps, maxBytes);
+        retryBatch->append(std::span<ReadIO *const>(canceledReads), canceledReads.size(), retryBytes);
+        retryBatch->bypassSemaphores =
+            std::all_of(canceledReads.begin(), canceledReads.end(), [](auto read) { return read->inlineOnly(); }) ||
+            (params.inlineReadBytes != 0 && retryBytes <= params.inlineReadBytes);
+        co_await sendPendingReadBatch(requestCtx, perServer.semaphore, nullptr, retryBatch);
+        co_return retryBatch->result.value();
+      }
+    }
+  }
+  co_return result;
 }
 
 CoTask<void> StorageClientImpl::sendPendingReadBatch(ClientRequestContext &requestCtx,
