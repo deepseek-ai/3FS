@@ -61,17 +61,18 @@ ReentrantLockManager::LockGuard ReentrantLockManager::readLock(uint64_t id) {
 
   auto &shard = getShard(id);
   auto lock = std::unique_lock(shard.mutex);
-  auto &status = shard.map[id];
+  auto *status = &shard.map[id];
 
-  if (!status.readyToReadLock()) {
+  if (!status->readyToReadLock()) {
     auto start = std::chrono::steady_clock::now();
-    ++status.waitingReadLock;
+    ++status->waitingReadLock;
     shard.readCond.wait(lock, [&] { return shard.map[id].readyToReadLock(); });
-    --status.waitingReadLock;
+    status = &shard.map[id];
+    --status->waitingReadLock;
     auto elapsed = std::chrono::steady_clock::now() - start;
     readLockWaitingLatency.addSample(elapsed);
   }
-  status.readLock();
+  status->readLock();
   return LockGuard(this, id, LockType::READ);
 }
 
@@ -108,17 +109,18 @@ ReentrantLockManager::LockGuard ReentrantLockManager::writeLock(uint64_t id) {
 
   auto &shard = getShard(id);
   auto lock = std::unique_lock(shard.mutex);
-  auto &status = shard.map[id];
+  auto *status = &shard.map[id];
 
-  if (!status.readyToWriteLock()) {
+  if (!status->readyToWriteLock()) {
     auto start = std::chrono::steady_clock::now();
-    ++status.waitingWriteLock;
+    ++status->waitingWriteLock;
     shard.writeCond.wait(lock, [&] { return shard.map[id].readyToWriteLock(); });
-    --status.waitingWriteLock;
+    status = &shard.map[id];
+    --status->waitingWriteLock;
     auto elapsed = std::chrono::steady_clock::now() - start;
     writeLockWaitingLatency.addSample(elapsed);
   }
-  status.writeLock();
+  status->writeLock();
   return LockGuard(this, id, LockType::WRITE);
 }
 
