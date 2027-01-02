@@ -108,10 +108,10 @@ class ExpireType(click.ParamType):
     type=ExpireType(),
     help="Expiration time, contents in the trash will be automatically deleted after expiration",
 )
-@click.option("-y", "--yes", is_flag=True, default=False, help="Skip confirmation prompt and delete immediately")
+@click.option("-y", "--yes", is_flag=True, default=False, help="Skip the confirmation prompt")
 def rmtree(dir_paths: List[str], expire: Optional[str], yes: bool):
     """
-    Move a directory tree to the trash and set an expiration time, it will be automatically deleted after expiration
+    Use --expire to move directories to the trash. For paths already in the trash, omit --expire to delete them immediately.
 
     \b
     Example:
