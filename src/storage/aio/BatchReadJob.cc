@@ -1,6 +1,7 @@
 #include "storage/aio/BatchReadJob.h"
 
 #include <folly/hash/Checksum.h>
+#include "common/net/ib/LocalShm.h"
 
 #include "common/monitor/Recorder.h"
 #include "common/utils/Duration.h"
@@ -418,6 +419,7 @@ size_t BatchReadJob::addBufferToBatch(serde::CallContext::RDMATransmission &batc
       auto length = *job.result().lengthInfo;
       auto localbuf = job.rdmaBuffer(length);
 
+      if (localshm::copy(job.readIO().rdmabuf, localbuf, length, true)) continue;
       auto result = batch.add(job.readIO().rdmabuf, localbuf);
       if (UNLIKELY(!result)) {
         rdmaWriteFails.addSample(1);

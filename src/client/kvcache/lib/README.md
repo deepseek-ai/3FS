@@ -321,3 +321,41 @@ host process; the SDK does not install crash handlers.
 - `kvcache-lib` — full library (includes in-memory client, depends on kvcache-client, mgmtd-client, storage-client, etc.)
 - `hf3fs_kvcache_shared` — C++ SDK (`libhf3fs_kvcache.so`), requires `HF3FS_ALLOCATOR_MODE=DEFAULT`.
   Run `tools/collect-kvcache-libs.sh <build-dir>` to package and verify the SDK.
+
+### Experimental colocated shared buffer (Linux, RFC 498)
+
+Use only in a dedicated, isolated single-host cluster with **one trusted client**,
+one IB device and a single effective UID. All peers must be trusted. An address
+and rkey are range selectors, not authentication. There is no session nonce on
+the wire. Never use this mode on shared or remotely accessible clusters.
+
+Build both `storage_main` and `hf3fs_kvcache_shared`. Keep IB and memlock
+configured. Before starting storage and the client, give both processes the
+same fresh path on a private tmpfs mount, with space for the buffer plus 64 KiB:
+
+```sh
+umask 077
+export HF3FS_LOCAL_SHM_FILE="$(mktemp -d /dev/shm/hf3fs.XXXXXXXX)/buffer"
+```
+
+Use one allocation for the largest outstanding wave (up to 1 GiB):
+
+```cpp
+uint8_t *data = nullptr;
+auto region = hf3fs::kvcache::lib::allocateLocal(client, capacity, &data);
+if (!region) throw std::runtime_error("shared registration failed");
+auto slice = client.sub_slice(*region, offset, length);
+```
+
+The SDK publishes the registered mapping with a hard link. Keep the handle
+alive until all operations finish. Slices retain the mapping. Do not truncate,
+replace or resize it. On normal teardown the final handle unlinks the file and
+reports LOCAL_SHM GET and PUT byte counts to stderr. After a crash or timeout,
+stop both processes and use a new directory before restarting.
+
+Storage copies matching legacy push reads into the mapping and copies writes
+out of it before processing them. Misses keep the normal RDMA path. Inline
+and pull reads retain their existing paths. For a control run use ordinary
+`register_io_buf` with the variable unset. Verify payloads in both directions,
+check nonzero local counters for the experimental run and repeat with a
+standard client. Successful IO alone does not prove local transfer.
